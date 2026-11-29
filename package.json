@@ -12,6 +12,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "backup": "node scripts/backup-sqlite.mjs",
+    "smoke": "node scripts/smoke-test.mjs",
     "db:reset": "tsx server/reset.ts",
     "icons": "node scripts/generate-icons.mjs"
   },

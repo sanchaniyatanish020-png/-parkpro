@@ -2,6 +2,9 @@
 
 A mobile-first, offline-capable parking management app for gate staff and parking owners, with a real **Express + SQLite** backend. Staff scan QR passes, record gate entry/exit, capture walk-ins and review history; owners manage passes, renewals, printable/shareable QR passes, reports, logs and settings. Everyone on the same server sees the same live data.
 
+- **Client Handover**: See [HANDOVER.md](HANDOVER.md) for owner setup, mobile installation (PWA), and daily operations.
+- **Deployment & Backup**: See [BACKUP_AND_DEPLOY.md](BACKUP_AND_DEPLOY.md) for VPS deployment (PM2 + Nginx), automated daily backups, and disaster recovery.
+
 **Frontend:** Vite 6, React 18, TypeScript (strict), Tailwind CSS, Framer Motion, Recharts, jsQR, qrcode, html-to-image, vite-plugin-pwa (Workbox).
 **Backend:** Node.js ≥ 22.5, Express 4, built-in `node:sqlite` (`DatabaseSync`, no native build step), JWT auth, bcrypt password hashing.
 
@@ -34,6 +37,9 @@ Other scripts: `npm run typecheck`, `npm run preview`, `npm run db:reset` (delet
 
 Node 22.16+ prints an `ExperimentalWarning` for `node:sqlite`; it is expected and harmless.
 
+> [!NOTE]
+> Demo accounts exist only in development. In production they are disabled and the first passwords come from SEED_ADMIN_PASSWORD and SEED_STAFF_PASSWORD.
+
 ### Demo accounts
 
 | Role | Username | Password | Entry |
@@ -41,7 +47,7 @@ Node 22.16+ prints an `ExperimentalWarning` for `node:sqlite`; it is expected an
 | Owner | `admin` | `admin123` | Login form or "Owner demo" |
 | Gate staff | `staff` | `staff123` | Login form or "Gate staff demo" |
 
-The server seeds Riverfront Parking (120 slots), 56 passes, gate history, walk-ins and logs on first run. **Settings → App → Reset demo data** (owner only) restores the seed. Demo accounts are enabled in development and **disabled in production by default** — set `DEMO_LOGIN=true` to expose them. The login page hides the demo buttons automatically when they are disabled.
+The server seeds sample data (120 slots, passes, gate history, walk-ins and logs) on first run in development. Demo accounts are enabled in development and **disabled in production by default** — set `DEMO_LOGIN=true` to expose them. The login page hides the demo buttons automatically when they are disabled.
 
 ### Configuration
 
