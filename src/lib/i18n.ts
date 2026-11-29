@@ -5,7 +5,7 @@ type Dict = Record<string, string>
 const en: Dict = {
   'app.name': 'ParkPro',
   'app.tagline': 'Parking, without the queue',
-  'app.site': 'Riverfront Parking',
+  'app.site': 'Poriya Group',
   'action.cancel': 'Cancel',
   'action.save': 'Save',
   'action.close': 'Close',
@@ -792,7 +792,9 @@ const en: Dict = {
 }
 
 const hi: Dict = {
+  'app.name': 'ParkPro',
   'app.tagline': 'पार्किंग, बिना लाइन के',
+  'app.site': 'पोरिया ग्रुप',
   'action.cancel': 'रद्द करें',
   'action.save': 'सेव करें',
   'action.close': 'बंद करें',
@@ -1576,7 +1578,9 @@ const hi: Dict = {
 }
 
 const gu: Dict = {
+  'app.name': 'ParkPro',
   'app.tagline': 'પાર્કિંગ, કતાર વગર',
+  'app.site': 'પોરિયા ગ્રુપ',
   'action.cancel': 'રદ કરો',
   'action.save': 'સેવ કરો',
   'action.close': 'બંધ કરો',

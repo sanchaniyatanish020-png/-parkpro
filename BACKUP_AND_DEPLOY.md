@@ -1,6 +1,56 @@
 # ParkPro — Database Persistence, Backup & Restore Guide
 
-## 1. Database Persistence on Render
+> [!WARNING]
+> Always start with a fresh, empty database in production. Never copy a local development database, because it contains demo accounts (admin123 / staff123).
+
+## 1. Deploy on a VPS (Bigrock / Ubuntu with PM2 + Nginx)
+
+1. **Install Node.js 22+ & PM2**:
+   ```bash
+   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+   sudo apt-get install -y nodejs nginx certbot python3-certbot-nginx
+   sudo npm install -g pm2
+   ```
+
+2. **Clone repository**:
+   ```bash
+   git clone <REPO_URL> /var/www/parkpro
+   cd /var/www/parkpro
+   ```
+
+3. **Configure Environment**:
+   ```bash
+   cp .env.production.example .env
+   # Set JWT_SECRET (32+ chars), SEED_ADMIN_PASSWORD, SEED_STAFF_PASSWORD, etc.
+   nano .env
+   ```
+
+4. **Install Dependencies & Build**:
+   ```bash
+   npm ci
+   npm run build
+   ```
+
+5. **Start with PM2**:
+   ```bash
+   sudo mkdir -p /var/lib/parkpro
+   sudo chown -R $USER:$USER /var/lib/parkpro
+   pm2 start ecosystem.config.cjs
+   pm2 save
+   pm2 startup
+   ```
+
+6. **Enable Nginx & HTTPS with Certbot**:
+   ```bash
+   sudo cp deploy/bigrock-nginx.conf.example /etc/nginx/sites-available/parkpro.conf
+   # Update server_name to your domain in /etc/nginx/sites-available/parkpro.conf
+   sudo nano /etc/nginx/sites-available/parkpro.conf
+   sudo ln -s /etc/nginx/sites-available/parkpro.conf /etc/nginx/sites-enabled/
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot --nginx -d yourdomain.com
+   ```
+
+## 2. Database Persistence on Render
 ParkPro stores all data in SQLite (`DB_PATH`, defaulting to `./data/parkpro.db` in WAL mode).
 
 - **Render Free Plan**: The local filesystem is ephemeral and resets on service restarts/redeploys.
@@ -13,22 +63,34 @@ ParkPro stores all data in SQLite (`DB_PATH`, defaulting to `./data/parkpro.db` 
      - `DB_PATH=/var/data/parkpro.db`
      - `DEMO_LOGIN=false` (recommended for production)
 
-## 2. Manual Backup (Local or Server)
-Because ParkPro uses SQLite in WAL mode, back up the database safely using SQLite's `.backup` or Node's `DatabaseSync`:
-
+## 3. Manual Backup (Local or Server)
+Run the backup script:
 ```bash
-# Option A: Using sqlite3 CLI
-sqlite3 data/parkpro.db ".backup 'backup-parkpro.db'"
-
-# Option B: Using Node.js (creates a clean, consistent snapshot)
-node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync('data/parkpro.db'); db.exec(\"VACUUM INTO 'backup-parkpro.db'\");"
+npm run backup
+```
+Or execute Node.js directly:
+```bash
+node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.env.DB_PATH || 'data/parkpro.db'); db.exec(\"VACUUM INTO 'backup-parkpro.db'\");"
 ```
 
-## 3. Restore from Backup
-1. Stop the ParkPro server (`Ctrl+C` or `taskkill /F /IM node.exe`).
-2. Replace `data/parkpro.db` (and remove stale `-wal` / `-shm` files if present) with your `backup-parkpro.db`:
+## 4. Daily Backup (Cron)
+Set up a daily automated cron job on your VPS to create a clean database snapshot every day at 2:00 AM:
+```bash
+crontab -e
+```
+Add the following line:
+```cron
+0 2 * * * cd /var/www/parkpro && /usr/bin/npm run backup >> /var/log/parkpro-backup.log 2>&1
+```
+
+> [!IMPORTANT]
+> **Off-site backup reminder**: Always copy backups off the server regularly (e.g. via `rsync`, `scp`, or an automated S3/cloud storage sync). Storing backups solely on the same server or VPS does not protect against hardware failure or VPS termination.
+
+## 5. Restore from Backup
+1. Stop the ParkPro server (`pm2 stop parkpro` or `Ctrl+C`).
+2. Replace the database (e.g., `/var/lib/parkpro/parkpro.db` or `data/parkpro.db`) and remove stale `-wal` and `-shm` files:
    ```bash
-   cp backup-parkpro.db data/parkpro.db
-   rm -f data/parkpro.db-wal data/parkpro.db-shm
+   cp backups/parkpro-YYYY-MM-DD.sqlite /var/lib/parkpro/parkpro.db
+   rm -f /var/lib/parkpro/parkpro.db-wal /var/lib/parkpro/parkpro.db-shm
    ```
-3. Start the server again (`npm start` or `npm run dev:full`).
+3. Restart the server (`pm2 start parkpro` or `npm start`).

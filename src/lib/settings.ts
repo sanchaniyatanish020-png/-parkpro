@@ -4,7 +4,7 @@ export const SETTINGS_KEY = 'parkpro.settings.v1'
 export const AUTH_KEY = 'parkpro.auth.v1'
 export const SESSION_KEY = 'parkpro.session.v1'
 
-export const DEFAULT_OWNER_NAME = 'Bhavesh Porva'
+export const DEFAULT_OWNER_NAME = 'Bhavesh Poriya'
 
 export const defaultSettings: AppSettings = {
   role: 'staff',
@@ -28,9 +28,9 @@ export const defaultSettings: AppSettings = {
   whatsappLang: 'en',
   whatsappConfigured: false,
   notifications: { expiring: true, nearlyFull: true, overstay: true },
-  staffName: 'Arjun Rathod',
+  staffName: 'Gate Staff',
   ownerName: DEFAULT_OWNER_NAME,
-  siteName: 'Riverfront Parking',
+  siteName: 'Poriya Group',
   fontScale: 1,
   simulateOffline: false,
 }

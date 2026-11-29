@@ -21,6 +21,7 @@ import { useAuth } from '@/state/AuthContext'
 import { useSettings } from '@/state/SettingsContext'
 import { useData } from '@/state/DataContext'
 import { countGrantedPermissions, STAFF_PERMISSION_KEYS } from '@/lib/permissions'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
 const GRID_COLS = ['', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3', 'grid-cols-4', 'grid-cols-5', 'grid-cols-6'] as const
@@ -126,7 +127,7 @@ export function BottomNav() {
   ]
   const adminMenu = entries.filter((item) => item.group === 'admin')
   const accountMenu = entries.filter((item) => item.group === 'account')
-  const displayName = name || (owner ? settings.ownerName || 'Bhavesh Porva' : settings.staffName)
+  const displayName = name || (owner ? settings.ownerName || DEFAULT_OWNER_NAME : settings.staffName)
 
   return (
     <>

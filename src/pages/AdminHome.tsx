@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, type PendingLeaveRequest } from '@/lib/api'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
 import { useSettings } from '@/state/SettingsContext'
@@ -124,7 +125,7 @@ export default function AdminHome() {
 
   const hour = new Date().getHours()
   const greeting = hour < 12 ? t('admin.morning') : hour < 17 ? t('admin.afternoon') : t('admin.evening')
-  const personName = role === 'owner' ? settings.ownerName || 'Bhavesh Porva' : name || settings.staffName
+  const personName = role === 'owner' ? settings.ownerName || DEFAULT_OWNER_NAME : name || settings.staffName
 
   const revenueSeries = useMemo(() => {
     const days = lastNDays(7)

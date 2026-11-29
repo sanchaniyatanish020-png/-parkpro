@@ -22,6 +22,7 @@ import type { Lang } from '@/types'
 import { LANG_OPTIONS } from '@/lib/i18n'
 import { vibrate, HAPTIC } from '@/lib/haptics'
 import { playSound } from '@/lib/sound'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 
 const HERO_FEATURES = [
   { label: 'Trusted Solutions', icon: ShieldCheck },
@@ -405,7 +406,7 @@ export default function LoginPage() {
         </p>
         <div className="mt-3.5 rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 dark:border-sky-400/20 dark:bg-sky-400/10">
           <p className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-            {t('auth.ownerLabel')}: {settings.ownerName || 'Bhavesh Porva'}
+            {t('auth.ownerLabel')}: {settings.ownerName || DEFAULT_OWNER_NAME}
           </p>
           <p className="mt-0.5 text-xs text-slate-600 dark:text-navy-300">
             {t('auth.facilityLabel')}: {settings.siteName}

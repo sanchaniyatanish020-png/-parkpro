@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
+    "backup": "node scripts/backup-sqlite.mjs",
     "db:reset": "tsx server/reset.ts",
     "icons": "node scripts/generate-icons.mjs"
   },

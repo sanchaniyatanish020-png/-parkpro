@@ -6,6 +6,7 @@ import { Avatar } from '@/components/ui'
 import { useSettings } from '@/state/SettingsContext'
 import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
 interface NavItem {
@@ -114,9 +115,9 @@ export function Sidebar() {
         </div>
 
         <div className="flex items-center gap-3 rounded-2xl px-2 py-2">
-          <Avatar name={role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName} size="md" className="bg-white/10 text-white" />
+          <Avatar name={role === 'owner' ? (settings.ownerName || DEFAULT_OWNER_NAME) : settings.staffName} size="md" className="bg-white/10 text-white" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName}</p>
+            <p className="truncate text-sm font-semibold">{role === 'owner' ? (settings.ownerName || DEFAULT_OWNER_NAME) : settings.staffName}</p>
             <p className="text-[11px] text-navy-300">{role === 'owner' ? t('auth.owner') : t('auth.gateStaff')}</p>
           </div>
           <NavLink

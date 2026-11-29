@@ -685,6 +685,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [pullRemote])
 
   const reset = useCallback(async () => {
+    if (import.meta.env.PROD) return
     setReady(false)
     try {
       await api.resetDemo()

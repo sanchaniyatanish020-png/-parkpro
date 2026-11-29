@@ -561,7 +561,7 @@ export function getSite(): SiteRecord {
   ).get() as Row | undefined
   if (!row) {
     return {
-      name: 'Riverfront Parking',
+      name: 'Poriya Group',
       capacity: 120,
       monthlyRate: 1800,
       rateCar: 1800,
@@ -652,7 +652,7 @@ export function countUsers(): number {
 export function findUserByUsername(username: string): UserRecord | null {
   const clean = username.trim().toLowerCase()
   const alias =
-    clean === 'bhavesh' || clean === 'bhavesh porva' || clean.startsWith('admin@') || clean === 'owner'
+    clean === 'bhavesh' || clean === 'bhavesh poriya' || clean.startsWith('admin@') || clean === 'owner'
       ? 'admin'
       : clean.startsWith('staff@') || clean === 'gatestaff'
         ? 'staff'

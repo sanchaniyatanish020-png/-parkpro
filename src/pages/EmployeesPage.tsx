@@ -642,14 +642,14 @@ export default function EmployeesPage() {
             label={t('settings.staffName')}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="e.g. Arjun Rathod"
+            placeholder="e.g. Ramesh Patel"
             required
           />
           <TextInput
             label={t('settings.staffUsername')}
             value={newUsername}
             onChange={(e) => setNewUsername(e.target.value)}
-            placeholder="e.g. arjun"
+            placeholder="e.g. ramesh"
             required
           />
           <TextInput

@@ -18,8 +18,8 @@ import {
 } from './repository'
 
 const DEMO_USERS = [
-  { username: 'admin', passwordEnv: 'SEED_ADMIN_PASSWORD', devPassword: 'admin123', role: 'owner' as const, name: 'Bhavesh Porva' },
-  { username: 'staff', passwordEnv: 'SEED_STAFF_PASSWORD', devPassword: 'staff123', role: 'staff' as const, name: 'Arjun Rathod' },
+  { username: 'admin', passwordEnv: 'SEED_ADMIN_PASSWORD', devPassword: 'admin123', role: 'owner' as const, name: 'Bhavesh Poriya' },
+  { username: 'staff', passwordEnv: 'SEED_STAFF_PASSWORD', devPassword: 'staff123', role: 'staff' as const, name: 'Gate Staff' },
 ]
 
 function initialPassword(user: (typeof DEMO_USERS)[number]): string {
@@ -94,8 +94,8 @@ function seedUsers(): void {
       name: user.name,
       active: true,
       permissions: resolvePermissions(user.role),
-      hourlyRate: user.role === 'staff' ? 150 : 0,
-      monthlySalary: user.role === 'staff' ? 15000 : 0,
+      hourlyRate: user.role === 'staff' ? (env.isProd ? 0 : 150) : 0,
+      monthlySalary: user.role === 'staff' ? (env.isProd ? 0 : 15000) : 0,
       createdAt: now,
     })
   }
@@ -103,7 +103,7 @@ function seedUsers(): void {
 
 function seedSite(): void {
   const site = getSite()
-  updateSite({ name: site.name || 'Riverfront Parking', capacity: site.capacity || 120 })
+  updateSite({ name: site.name || 'Poriya Group', capacity: site.capacity || 120 })
 }
 
 function seedDemoData(): void {
@@ -160,7 +160,7 @@ function seedDemoData(): void {
       endDate: end.toISOString(),
       amount: proratedMonthlyPrice(start),
       slot: `${SLOT_LETTERS[Math.floor(rnd() * SLOT_LETTERS.length)]}-${String(1 + Math.floor(rnd() * 96)).padStart(2, '0')}`,
-      collectedBy: i % 2 === 0 ? 'Bhavesh Porva' : 'Arjun Rathod',
+      collectedBy: i % 2 === 0 ? 'Bhavesh Poriya' : 'Gate Staff',
       collectedByUsername: i % 2 === 0 ? 'admin' : 'staff',
       createdAt: start.toISOString(),
       updatedAt: start.toISOString(),
@@ -237,14 +237,14 @@ function seedDemoData(): void {
       vehicle: index % 3 === 0 ? undefined : plate(rnd),
       vehicleType: index % 2 === 0 ? 'car' : 'bike',
       amount: index % 2 === 0 ? 60 : 40,
-      collectedBy: index % 2 === 0 ? 'Arjun Rathod' : 'Bhavesh Porva',
+      collectedBy: index % 2 === 0 ? 'Gate Staff' : 'Bhavesh Poriya',
       collectedByUsername: index % 2 === 0 ? 'staff' : 'admin',
       at: at.toISOString(),
       synced: true,
     })
   })
 
-  pushLog('system', 'Demo site “Riverfront Parking” initialised', addDays(now, -8), 'info')
+  pushLog('system', 'Demo site “Poriya Group” initialised', addDays(now, -8), 'info')
   pushLog('pass', '56 passes imported from the old register', addDays(now, -7), 'success')
   pushLog('sync', 'Offline queue synced after a network drop', addDays(now, -2), 'success')
   pushLog('scan', 'Gate scanner opened for the morning shift', now, 'info')
@@ -263,7 +263,7 @@ function seedDemoData(): void {
   walkins.forEach(upsertWalkIn)
   logs.forEach(insertLog)
 
-  updateSite({ name: 'Riverfront Parking', capacity: 120 })
+  updateSite({ name: 'Poriya Group', capacity: 120 })
   console.info(`Seeded demo data: ${passes.length} passes, ${scans.length} scans, ${walkins.length} walk-ins`)
 }
 

@@ -28,6 +28,7 @@ import { useSettings } from '@/state/SettingsContext'
 import { useToast } from '@/state/ToastContext'
 import { Avatar, Badge, Button, Segmented, SelectInput, TextInput, Toggle } from '@/components/ui'
 import { Sheet } from '@/components/Sheet'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 import { StaffLeaveSection } from '@/components/StaffLeaveSection'
 import { LANG_OPTIONS } from '@/lib/i18n'
 import { isValidUpiId, normalizeUpiId } from '@/lib/upi'
@@ -54,7 +55,7 @@ export default function SettingsPage() {
   const navigate = useNavigate()
   const isOwner = role === 'owner'
   const canEditSite = isOwner || can('siteSettings')
-  const displayName = isOwner ? (settings.ownerName || authName || 'Bhavesh Porva') : (authName || settings.staffName)
+  const displayName = isOwner ? (settings.ownerName || authName || DEFAULT_OWNER_NAME) : (authName || settings.staffName)
 
   const [permission, setPermission] = useState(() => notificationPermission())
   const [passwordOpen, setPasswordOpen] = useState(false)
@@ -536,7 +537,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {isOwner && (
+        {isOwner && !import.meta.env.PROD && (
           <div className="flex items-center gap-3 border-t border-navy-100 py-3 dark:border-white/10">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy-100 text-navy-700 dark:bg-white/10 dark:text-white">
               <RotateCcw className="h-5 w-5" aria-hidden="true" />
@@ -618,7 +619,7 @@ export default function SettingsPage() {
       </Sheet>
 
       <Sheet
-        open={resetOpen}
+        open={!import.meta.env.PROD && resetOpen}
         onClose={() => (resetting ? undefined : setResetOpen(false))}
         title={t('settings.reset')}
         subtitle={t('settings.resetDesc')}

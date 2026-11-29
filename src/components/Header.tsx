@@ -3,6 +3,7 @@ import { ArrowLeft, Building2, CloudOff, RefreshCw, Shield, UserRound, Wifi } fr
 import { useSettings } from '@/state/SettingsContext'
 import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
+import { DEFAULT_OWNER_NAME } from '@/lib/settings'
 import { Avatar } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -99,7 +100,7 @@ export function Header() {
           aria-label={t('settings.title')}
           className={cn('ml-0.5 flex h-12 w-12 items-center justify-center rounded-full transition-transform active:scale-95')}
         >
-          <Avatar name={role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName} size="md" />
+          <Avatar name={role === 'owner' ? (settings.ownerName || DEFAULT_OWNER_NAME) : settings.staffName} size="md" />
         </Link>
       </div>
     </header>
