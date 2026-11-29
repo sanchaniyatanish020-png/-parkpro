@@ -37,6 +37,7 @@ import { Sheet } from '@/components/Sheet'
 import { OccupancyMeter } from '@/components/OccupancyMeter'
 import { LoginSecurityCard } from '@/components/LoginSecurityCard'
 import { PullToRefresh } from '@/components/PullToRefresh'
+import { createTranslator } from '@/lib/i18n'
 import { openWhatsApp, callNumber } from '@/lib/share'
 import {
   cn,
@@ -151,13 +152,16 @@ export default function AdminHome() {
   const freeSlots = Math.max(0, stats.capacity - stats.occupied)
 
   const remind = (pass: (typeof expiring)[number]) => {
-    const message = t('admin.remindText', {
+    const tGu = createTranslator('gu')
+    const message = tGu('admin.remindText', {
       name: pass.name,
       site: settings.siteName,
-      date: formatDate(pass.endDate, lang),
+      date: formatDate(pass.endDate, 'gu'),
     })
     openWhatsApp(pass.phone, message)
-    void markReminder(pass.id, message)
+    void markReminder(pass.id, message).catch((error) => {
+      toast({ message: error instanceof Error ? error.message : t('toast.error'), tone: 'error' })
+    })
   }
 
   return (
@@ -172,9 +176,9 @@ export default function AdminHome() {
             <p className="text-sm font-medium text-navy-500 dark:text-navy-200">
               {greeting}, <span className="font-semibold text-navy-900 dark:text-white">{personName.split(' ')[0]}</span>
             </p>
-            <h1 className="mt-0.5 font-display text-[26px] font-bold leading-tight text-navy-900 dark:text-white lg:text-3xl">
+            <h2 className="mt-0.5 font-display text-[26px] font-bold leading-tight text-navy-900 dark:text-white lg:text-3xl">
               {t('admin.overview')}
-            </h1>
+            </h2>
           </div>
           <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-navy-600 shadow-sm dark:bg-white/10 dark:text-navy-100 sm:inline-flex">
             <CalendarClock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
@@ -416,7 +420,7 @@ export default function AdminHome() {
                     </h2>
                   </div>
                   {can('reports') && (
-                    <Link to="/admin/reports" className="text-xs font-bold text-[#1868FE] hover:underline dark:text-blue-400">
+                    <Link to="/admin/reports" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-bold text-[#1868FE] hover:underline dark:text-blue-400">
                       {t('action.viewAll')}
                     </Link>
                   )}
@@ -454,12 +458,12 @@ export default function AdminHome() {
                     </h2>
                   </div>
                   {can('reports') && (
-                    <Link to="/admin/reports" className="text-xs font-bold text-[#1868FE] hover:underline dark:text-blue-400">
+                    <Link to="/admin/reports" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-bold text-[#1868FE] hover:underline dark:text-blue-400">
                       {t('admin.fullReport')}
                     </Link>
                   )}
                 </div>
-                <div className="mt-2 h-[170px] w-full" aria-hidden="true">
+                <div className="mt-2 h-[170px] w-full">
                   <Suspense fallback={<div className="h-full w-full animate-pulse rounded-2xl bg-navy-50 dark:bg-white/5" />}>
                     <RevenueChart data={revenueSeries} />
                   </Suspense>
@@ -487,14 +491,14 @@ export default function AdminHome() {
                 <div className="flex items-center gap-2">
                   <Link
                     to="/admin/reminders"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366]/15 px-3 py-1.5 text-xs font-bold text-[#16A34A] transition-colors hover:bg-[#25D366]/25 dark:bg-[#25D366]/20"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl bg-[#25D366]/15 px-3 py-1.5 text-xs font-bold text-[#16A34A] transition-colors hover:bg-[#25D366]/25 dark:bg-[#25D366]/20"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
-                    WhatsApp Expiry Reminders
+                    {t('reminders.title')}
                   </Link>
                   <Link
                     to="/admin/passes?filter=expiring"
-                    className="flex min-h-[40px] items-center gap-0.5 text-xs font-bold text-[#1868FE] dark:text-blue-400"
+                    className="flex min-h-[44px] min-w-[44px] items-center gap-0.5 text-xs font-bold text-[#1868FE] dark:text-blue-400"
                   >
                     {t('action.viewAll')}
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />

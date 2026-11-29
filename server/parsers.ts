@@ -1,6 +1,6 @@
 import type { AuditLog, Direction, LogKind, Pass, PaymentMode, ScanEvent, ScanOutcome, WalkIn } from '../src/types'
 import { normalizePlate, uid } from '../src/lib/utils'
-import { oneOf, optionalStr, str, isoDate, asObject, fail } from './validate'
+import { oneOf, optionalStr, str, isoDate, asObject, fail, num } from './validate'
 
 const VEHICLE_TYPES = ['car', 'suv', 'bike', 'ev'] as const
 const PLANS = ['daily', 'monthly', 'quarterly', 'half_yearly', 'yearly'] as const
@@ -27,6 +27,12 @@ export function parsePhone(value: unknown): string {
 
 export function parsePassBody(body: Record<string, unknown>, existing?: Pass): Pass {
   const now = new Date().toISOString()
+  const startDate = isoDate(body.startDate ?? existing?.startDate, 'Start date')
+  const endDate = isoDate(body.endDate ?? existing?.endDate, 'End date')
+  if (Date.parse(endDate) < Date.parse(startDate)) fail(400, 'End date cannot be before start date')
+  if (!existing && Date.parse(startDate) < Date.parse(now.slice(0, 10))) {
+    fail(400, 'Start date cannot be in the past')
+  }
   return {
     id: existing?.id ?? optionalStr(body.id, 'id', 64) ?? uid('p_'),
     token: existing?.token ?? optionalStr(body.token, 'Token', 32)?.toUpperCase() ?? '',
@@ -35,9 +41,9 @@ export function parsePassBody(body: Record<string, unknown>, existing?: Pass): P
     vehicle: parsePlate(body.vehicle ?? existing?.vehicle),
     vehicleType: oneOf(body.vehicleType ?? existing?.vehicleType, 'Vehicle type', VEHICLE_TYPES),
     plan: oneOf(body.plan ?? existing?.plan, 'Plan', PLANS),
-    startDate: isoDate(body.startDate ?? existing?.startDate, 'Start date'),
-    endDate: isoDate(body.endDate ?? existing?.endDate, 'End date'),
-    amount: Number(body.amount ?? existing?.amount ?? 0),
+    startDate,
+    endDate,
+    amount: num(body.amount ?? existing?.amount ?? 0, 'Amount', { min: 0, max: 10_000_000 }),
     paymentMode: oneOf(body.paymentMode ?? existing?.paymentMode ?? 'cash', 'Payment mode', PAYMENT_MODES) as PaymentMode,
     transactionId: optionalStr(body.transactionId, 'Transaction ID', 80) ?? existing?.transactionId,
     slot: optionalStr(body.slot, 'Slot', 20) ?? existing?.slot,
@@ -48,10 +54,13 @@ export function parsePassBody(body: Record<string, unknown>, existing?: Pass): P
   }
 }
 
-export function parseScanBody(value: unknown): ScanEvent {
+export function parseScanBody(value: unknown, fallbackId?: string): ScanEvent {
   const body = asObject(value)
+  if (!Array.isArray(value) && (body.id == null || body.id === '')) body.id = fallbackId ?? uid('s_')
+  const resolvedId = optionalStr(body.id, 'id', 64)
+  if (resolvedId && !/^s_[a-z0-9_-]+$/i.test(resolvedId)) fail(400, 'id must be a client-generated scan event id')
   return {
-    id: optionalStr(body.id, 'id', 64) ?? uid('s_'),
+    id: resolvedId ?? uid('s_'),
     passId: optionalStr(body.passId, 'Pass id', 64),
     token: optionalStr(body.token, 'Token', 500),
     name: optionalStr(body.name, 'Name', 80),
@@ -76,8 +85,11 @@ export function parseWalkInBody(value: unknown): WalkIn {
     vehicle: body.vehicle ? parsePlate(body.vehicle) : undefined,
     vehicleType: oneOf(body.vehicleType, 'Vehicle type', VEHICLE_TYPES),
     photo: optionalStr(body.photo, 'Photo', PHOTO_MAX),
-    amount: Number(body.amount ?? 0),
+    amount: num(body.amount ?? 0, 'Amount', { min: 0, max: 1_000_000 }),
     paymentMode: oneOf(body.paymentMode ?? 'cash', 'Payment mode', PAYMENT_MODES) as PaymentMode,
+    transactionId: optionalStr(body.transactionId, 'Transaction ID', 80),
+    collectedBy: optionalStr(body.collectedBy, 'Collected by', 80),
+    collectedByUsername: optionalStr(body.collectedByUsername, 'Collected by username', 64),
     at,
     synced: true,
   }

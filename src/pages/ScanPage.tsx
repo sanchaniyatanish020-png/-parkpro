@@ -47,7 +47,7 @@ import { playSound } from '@/lib/sound'
 import { cn, formatDate, formatPlate, formatTime, normalizePlate } from '@/lib/utils'
 
 type Phase = 'starting' | 'scanning' | 'processing' | 'result' | 'error'
-type CameraIssue = 'denied' | 'notfound' | 'insecure' | 'unknown'
+type CameraIssue = 'denied' | 'notfound' | 'insecure' | 'unknown' | 'cancelled'
 
 interface BarcodeDetectorLike {
   detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]>
@@ -58,21 +58,26 @@ const OUTCOME_STYLE = {
   expired: { bg: '#B91C1C', icon: XCircle, title: 'scan.expiredTitle' },
   expiring: { bg: '#C2410C', icon: AlertTriangle, title: 'scan.expiringTitle' },
   unknown: { bg: '#B91C1C', icon: SearchX, title: 'scan.notFoundTitle' },
+  error: { bg: '#B91C1C', icon: XCircle, title: 'scan.scanErrorTitle' },
 } as const
 
 export default function ScanPage() {
   const { t, settings } = useSettings()
   const { role, permissions, can } = useAuth()
   const canWalkIn = can('walkin')
-  const { scan, online, pendingCount } = useData()
+  const { scan, online, pendingCount, scans, ready } = useData()
   const { toast } = useToast()
   const navigate = useNavigate()
   const reduced = useReducedMotion()
+  const [feedback, setFeedback] = useState<ScanFeedback | null>(null)
+  const feedbackRef = useRef<ScanFeedback | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const cameraGenerationRef = useRef(0)
   const loopRef = useRef<number | null>(null)
   const busyRef = useRef(false)
+  const manualBusyRef = useRef(false)
   const cooldownRef = useRef(0)
   const scanRef = useRef(scan)
   scanRef.current = scan
@@ -82,21 +87,34 @@ export default function ScanPage() {
   const [facing, setFacing] = useState<Facing>('environment')
   const [torchOk, setTorchOk] = useState(false)
   const [torchOn, setTorchOn] = useState(false)
-  const [result, setResult] = useState<ScanFeedback | null>(null)
-  const [countdown, setCountdown] = useState(3)
   const [manualOpen, setManualOpen] = useState(false)
   const [tab, setTab] = useState<'phone' | 'vehicle' | 'token'>('phone')
   const [query, setQuery] = useState('')
   const [lookupError, setLookupError] = useState('')
+  const [lookupErrorKind, setLookupErrorKind] = useState<'not_found' | 'error'>('not_found')
+  const [manualBusy, setManualBusy] = useState(false)
+  const [countdown, setCountdown] = useState(3)
+  const [countdownPaused, setCountdownPaused] = useState(false)
+  const scansRef = useRef(scans)
+  scansRef.current = scans
 
   useWakeLock(true)
 
+  const setScanFeedback = useCallback((next: ScanFeedback) => {
+    feedbackRef.current = next
+    setFeedback(next)
+  }, [])
+
   const showFeedback = useCallback(
     (feedback: ScanFeedback) => {
-      setResult(feedback)
+      setScanFeedback(feedback)
       setPhase('result')
       setCountdown(3)
-      if (feedback.outcome === 'success') {
+      setCountdownPaused(false)
+      if (feedback.kind === 'error') {
+        playSound('error', settings.sound)
+        vibrate(HAPTIC.error, settings.haptics)
+      } else if (feedback.outcome === 'success') {
         playSound('success', settings.sound)
         vibrate(HAPTIC.success, settings.haptics)
       } else if (feedback.outcome === 'expiring') {
@@ -107,47 +125,69 @@ export default function ScanPage() {
         vibrate(HAPTIC.error, settings.haptics)
       }
     },
-    [settings.sound, settings.haptics],
+    [settings.sound, settings.haptics, setScanFeedback],
   )
 
-  const startCamera = useCallback(async (nextFacing: Facing) => {
+  const stopCamera = useCallback(() => {
+    cameraGenerationRef.current += 1
+    if (loopRef.current) cancelAnimationFrame(loopRef.current)
     stopStream(streamRef.current)
     streamRef.current = null
+    const video = videoRef.current
+    if (video) video.srcObject = null
+  }, [])
+
+  const startCamera = useCallback(async (nextFacing: Facing) => {
+    stopCamera()
     setPhase('starting')
     setIssue(null)
     setTorchOn(false)
+    setTorchOk(false)
     if (!isSecureCameraContext()) {
       setIssue('insecure')
       setPhase('error')
       return
     }
+    const generation = cameraGenerationRef.current
     try {
       const stream = await getCameraStream(nextFacing)
+      if (generation !== cameraGenerationRef.current) {
+        stopStream(stream)
+        return
+      }
       streamRef.current = stream
       const video = videoRef.current
-      if (!video) return
+      if (!video) {
+        stopCamera()
+        return
+      }
       video.srcObject = stream
       await video.play()
+      if (generation !== cameraGenerationRef.current) {
+        stopCamera()
+        return
+      }
       const track = getVideoTrack(stream)
       setTorchOk(torchSupported(track))
       setPhase('scanning')
     } catch (error) {
-      setIssue(cameraErrorMessage(error))
+      if (generation !== cameraGenerationRef.current) return
+      const issue = cameraErrorMessage(error)
+      if (issue === 'cancelled') return
+      stopCamera()
+      setIssue(issue)
       setPhase('error')
     }
-  }, [])
+  }, [stopCamera])
 
   useEffect(() => {
+    if (!ready) return
     void startCamera(facing)
-    return () => {
-      stopStream(streamRef.current)
-      streamRef.current = null
-    }
-  }, [facing, startCamera])
+    return stopCamera
+  }, [ready, facing, startCamera, stopCamera])
 
   const close = () => {
-    stopStream(streamRef.current)
-    streamRef.current = null
+    stopCamera()
     if (window.history.length > 1) navigate(-1)
     else navigate(defaultHomeRoute(role, permissions), { replace: true })
   }
@@ -157,7 +197,7 @@ export default function ScanPage() {
     const next = !torchOn
     const applied = await setTorch(track, next)
     if (!applied) {
-      toast({ message: 'Torch is not supported on this camera', tone: 'warning' })
+      toast({ message: t('scan.torchUnsupported'), tone: 'warning' })
       return
     }
     setTorchOn(next)
@@ -165,14 +205,16 @@ export default function ScanPage() {
   }
 
   const dismissResult = useCallback(() => {
-    setResult(null)
-    setPhase('scanning')
+    feedbackRef.current = null
+    setFeedback(null)
     busyRef.current = false
     cooldownRef.current = Date.now() + 1800
-  }, [])
+    if (issue || !streamRef.current) void startCamera(facing)
+    else setPhase('scanning')
+  }, [facing, issue, startCamera])
 
   useEffect(() => {
-    if (phase !== 'result') return
+    if (phase !== 'result' || reduced || countdownPaused) return
     const id = window.setInterval(() => {
       setCountdown((value) => {
         if (value <= 1) {
@@ -184,7 +226,7 @@ export default function ScanPage() {
       })
     }, 1000)
     return () => window.clearInterval(id)
-  }, [phase, dismissResult])
+  }, [phase, reduced, countdownPaused, dismissResult])
 
   const handleDetected = useCallback(
     (text: string) => {
@@ -202,7 +244,7 @@ export default function ScanPage() {
           cooldownRef.current = Date.now() + 1200
         })
     },
-    [showFeedback],
+    [showFeedback, t, toast],
   )
 
   useEffect(() => {
@@ -278,21 +320,48 @@ export default function ScanPage() {
 
   const submitManual = async () => {
     const value = query.trim()
-    if (!value) return
-    const feedback = await scan(value, 'manual')
-    if (feedback.outcome === 'unknown') {
-      setLookupError(t('scan.notFoundBody', { q: value }))
-      vibrate(HAPTIC.error, settings.haptics)
+    if (!value || manualBusyRef.current || busyRef.current) return
+    if (!ready) {
+      setLookupError(t('common.loading'))
+      setLookupErrorKind('error')
       return
     }
-    setManualOpen(false)
-    setQuery('')
+    if (feedbackRef.current) return
+    manualBusyRef.current = true
+    setManualBusy(true)
     setLookupError('')
-    setTab('phone')
-    showFeedback(feedback)
+    setLookupErrorKind('not_found')
+    try {
+      const feedback = await scan(value, 'manual')
+      if (feedback.kind === 'error') {
+        setLookupError(feedback.message ?? t('scan.scanErrorBody'))
+        setLookupErrorKind('error')
+        vibrate(HAPTIC.error, settings.haptics)
+        return
+      }
+      if (feedback.outcome === 'unknown') {
+        setLookupError(t('scan.notFoundBody', { q: value }))
+        setLookupErrorKind('not_found')
+        vibrate(HAPTIC.error, settings.haptics)
+        return
+      }
+      setManualOpen(false)
+      setQuery('')
+      setLookupError('')
+      setTab('phone')
+      showFeedback(feedback)
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : t('scan.scanErrorBody'))
+      setLookupErrorKind('error')
+      vibrate(HAPTIC.error, settings.haptics)
+    } finally {
+      manualBusyRef.current = false
+      setManualBusy(false)
+    }
   }
 
-  const style = result ? OUTCOME_STYLE[result.outcome] : null
+  const result = feedback
+  const style = result ? OUTCOME_STYLE[result.kind === 'error' ? 'error' : result.outcome] : null
   const ResultIcon = style?.icon ?? CheckCircle2
   const DirectionIcon = result?.direction === 'OUT' ? ArrowUpFromLine : ArrowDownToLine
 
@@ -304,12 +373,13 @@ export default function ScanPage() {
         playsInline
         muted
         autoPlay
-        aria-label="Camera preview"
+        aria-label={t('scan.cameraPreview')}
       />
       <div className="absolute inset-0 bg-navy-950/50" aria-hidden="true" />
 
       {/* top controls */}
-      <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-navy-950/80 to-transparent pb-10 pt-[max(env(safe-area-inset-top),10px)]">
+      {phase !== 'error' && (
+        <div className="absolute inset-x-0 top-0 z-50 bg-gradient-to-b from-navy-950/80 to-transparent pb-10 pt-[max(env(safe-area-inset-top),10px)]">
         <div className="flex items-center gap-2 px-3">
           <button
             type="button"
@@ -346,10 +416,11 @@ export default function ScanPage() {
             <SwitchCamera className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
-      </div>
+        </div>
+      )}
 
       {phase !== 'error' && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center px-6">
           <motion.div
             animate={reduced ? undefined : { scale: [1, 1.015, 1] }}
             transition={{ duration: 2.4, repeat: Infinity }}
@@ -369,7 +440,7 @@ export default function ScanPage() {
             )}
             {phase === 'processing' && (
               <span className="absolute inset-0 flex items-center justify-center rounded-[28px] bg-navy-950/45">
-                <Loader2 className="h-8 w-8 animate-spin text-[#38BDF8]" aria-hidden="true" />
+              <Loader2 className={cn('h-8 w-8 text-[#38BDF8]', reduced ? '' : 'animate-spin')} aria-hidden="true" />
               </span>
             )}
           </motion.div>
@@ -380,10 +451,11 @@ export default function ScanPage() {
         </div>
       )}
 
-      {phase === 'error' && <CameraError issue={issue} onRetry={() => void startCamera(facing)} onManual={() => setManualOpen(true)} />}
+      {phase === 'error' && <CameraError issue={issue} onRetry={() => void startCamera(facing)} onManual={() => setManualOpen(true)} onClose={close} />}
 
       {/* bottom actions */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-navy-950 via-navy-950/80 to-transparent px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-16">
+      {phase !== 'error' && (
+        <div className="absolute inset-x-0 bottom-0 z-50 bg-gradient-to-t from-navy-950 via-navy-950/80 to-transparent px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-16">
         <div className="mx-auto flex max-w-md flex-col gap-2">
           {!online && (
             <p className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-2 text-center text-xs font-semibold text-amber-200">
@@ -401,8 +473,7 @@ export default function ScanPage() {
               <button
                 type="button"
                 onClick={() => {
-                  stopStream(streamRef.current)
-                  streamRef.current = null
+                  stopCamera()
                   navigate('/walk-in')
                 }}
                 className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#1868FE] to-[#2B7BFF] text-base font-bold text-white shadow-lg shadow-blue-500/25 active:scale-[0.99]"
@@ -422,7 +493,8 @@ export default function ScanPage() {
           </div>
           <p className="text-center text-[11px] text-white/55">{t('scan.lockedNote')}</p>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* result overlay */}
       <AnimatePresence>
@@ -432,10 +504,14 @@ export default function ScanPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : 0.18 }}
-            className="absolute inset-0 z-40 flex flex-col"
+            className="absolute inset-0 z-[60] flex flex-col"
             style={{ backgroundColor: style.bg }}
-            role="status"
-            aria-live="assertive"
+            onFocusCapture={() => setCountdownPaused(true)}
+            onBlurCapture={() => setCountdownPaused(false)}
+            onMouseEnter={() => setCountdownPaused(true)}
+            onMouseLeave={() => setCountdownPaused(false)}
+            role={result.kind === 'error' ? 'alert' : 'status'}
+            aria-live={result.kind === 'error' ? 'assertive' : 'polite'}
           >
             <div className="flex items-center justify-between px-5 pt-[max(env(safe-area-inset-top),16px)]">
               <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold uppercase tracking-wider">
@@ -453,19 +529,23 @@ export default function ScanPage() {
 
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-4">
               <motion.div
-                initial={{ scale: 0.8, opacity: 0 }}
+                initial={reduced ? false : { scale: 0.8, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                transition={{ type: 'spring', stiffness: 340, damping: 22 }}
+                transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 340, damping: 22 }}
                 className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-white/25 bg-white/15"
               >
                 <ResultIcon className="h-11 w-11" aria-hidden="true" />
               </motion.div>
 
               <h2 className="mt-4 text-center font-display text-[32px] font-bold leading-tight">
-                {result.outcome === 'success' && result.direction === 'OUT' ? 'Exit successful' : t(style.title)}
+                {result.kind === 'error' ? t(style.title) : result.outcome === 'success' && result.direction === 'OUT' ? t('scan.exitOk') : t(style.title)}
               </h2>
 
-              {result.outcome === 'expired' && result.pass && (
+              {result.kind === 'error' ? (
+                <p className="mt-2 max-w-sm text-center text-sm leading-snug text-white/85">
+                  {result.message ?? t('scan.scanErrorBody')}
+                </p>
+              ) : result.outcome === 'expired' && result.pass && (
                 <p className="mt-1 text-center font-mono text-lg font-semibold text-white/90">
                   {formatDate(result.pass.endDate, settings.lang)}
                 </p>
@@ -516,65 +596,79 @@ export default function ScanPage() {
                 </div>
               )}
 
-              {!online && (
+              {result.kind !== 'error' && !online && (
                 <p className="mt-3 flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold">
                   <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t('scan.offlineScan')}
+                  {result.pendingSync ? t('common.pendingSync') : t('scan.offlineScan')}
                 </p>
               )}
             </div>
 
-            <div className="px-5 pb-[max(env(safe-area-inset-bottom),16px)]">
-              <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-white/70">
-                <span>{t('scan.resultAuto', { n: countdown })}</span>
-                <span>{t('history.syncDone')}</span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/25">
-                <motion.div
-                  key={result.eventId ?? result.at}
-                  initial={{ width: '100%' }}
-                  animate={{ width: '0%' }}
-                  transition={{ duration: 3, ease: 'linear' }}
-                  className="h-full rounded-full bg-white"
-                />
-              </div>
-              {canWalkIn && (result.outcome === 'unknown' || result.outcome === 'expired') && (
+            {result.kind !== 'error' && (
+              <div className="px-5 pb-[max(env(safe-area-inset-bottom),16px)]">
+                {!reduced && !countdownPaused && (
+                  <>
+                    <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-white/70">
+                      <span>{t('scan.resultAuto', { n: countdown })}</span>
+                      <span>{result.pendingSync ? t('common.pendingSync') : t('history.syncDone')}</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-white/25">
+                      <motion.div
+                        key={result.eventId ?? result.at}
+                        initial={{ width: '100%' }}
+                        animate={{ width: '0%' }}
+                        transition={{ duration: Math.max(countdown, 0.1), ease: 'linear' }}
+                        className="h-full rounded-full bg-white"
+                      />
+                    </div>
+                  </>
+                )}
+                {(reduced || countdownPaused) && (
+                  <p className="text-center text-[11px] font-semibold text-white/70">{t('scan.resultHeld')}</p>
+                )}
+                {result.pendingSync && (
+                  <p className="mt-2 text-center text-[11px] font-semibold text-white/75">
+                    {result.eventId && scans.some((event) => event.id === result.eventId)
+                      ? t('common.pendingSync')
+                      : t('scan.queuedSync')}
+                  </p>
+                )}
+                {canWalkIn && (result.outcome === 'unknown' || result.outcome === 'expired') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera()
+                      navigate('/walk-in', {
+                        state: {
+                          vehicle:
+                            result.pass?.vehicle ||
+                            (result.message && /^[A-Z0-9]{4,12}$/i.test(result.message) ? result.message : ''),
+                          phone: result.pass?.phone || '',
+                          name: result.pass?.name || '',
+                        },
+                      })
+                    }}
+                    className="mt-3 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-white font-bold text-navy-900 shadow-lift active:scale-[0.99]"
+                  >
+                    <UserRoundPlus className="h-5 w-5 text-[#1868FE]" aria-hidden="true" />
+                    {t('scan.addWalkIn')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    stopStream(streamRef.current)
-                    streamRef.current = null
-                    dismissResult()
-                    navigate('/walk-in', {
-                      state: {
-                        vehicle:
-                          result.pass?.vehicle ||
-                          (result.message && /^[A-Z0-9]{4,12}$/i.test(result.message) ? result.message : ''),
-                        phone: result.pass?.phone || '',
-                        name: result.pass?.name || '',
-                      },
-                    })
-                  }}
-                  className="mt-3 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-white font-bold text-navy-900 shadow-lift active:scale-[0.99]"
+                  onClick={dismissResult}
+                  className={cn(
+                    'flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl font-bold active:scale-[0.99]',
+                    result.outcome === 'unknown' || result.outcome === 'expired'
+                      ? 'mt-2 bg-white/20 text-white backdrop-blur hover:bg-white/30'
+                      : 'mt-3 bg-white text-navy-900',
+                  )}
                 >
-                  <UserRoundPlus className="h-5 w-5 text-[#1868FE]" aria-hidden="true" />
-                  Add as Walk-In
+                  <ScanLine className="h-5 w-5" aria-hidden="true" />
+                  {t('scan.scanAgain')}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={dismissResult}
-                className={cn(
-                  "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl font-bold active:scale-[0.99]",
-                  result.outcome === 'unknown' || result.outcome === 'expired'
-                    ? "mt-2 bg-white/20 text-white backdrop-blur hover:bg-white/30"
-                    : "mt-3 bg-white text-navy-900"
-                )}
-              >
-                <ScanLine className="h-5 w-5" aria-hidden="true" />
-                {t('scan.scanAgain')}
-              </button>
-            </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -584,11 +678,12 @@ export default function ScanPage() {
         onClose={() => {
           setManualOpen(false)
           setLookupError('')
+          if (feedbackRef.current) dismissResult()
         }}
         title={t('scan.manualTitle')}
         subtitle={t('scan.manualSubtitle')}
         footer={
-          <Button full onClick={submitManual} icon={RefreshCw}>
+          <Button full onClick={submitManual} loading={manualBusy} disabled={!query.trim() || !ready} icon={RefreshCw}>
             {t('scan.find')}
           </Button>
         }
@@ -600,6 +695,7 @@ export default function ScanPage() {
             setTab(next)
             setQuery('')
             setLookupError('')
+            setLookupErrorKind('not_found')
           }}
           options={[
             { id: 'phone', label: t('scan.phoneTab') },
@@ -618,6 +714,7 @@ export default function ScanPage() {
             onChange={(event) => {
               setQuery(event.target.value.replace(/\D/g, '').slice(0, 10))
               setLookupError('')
+              setLookupErrorKind('not_found')
             }}
             placeholder={t('scan.phonePlaceholder')}
             error={lookupError}
@@ -632,6 +729,7 @@ export default function ScanPage() {
             onChange={(event) => {
               setQuery(normalizePlate(event.target.value).slice(0, 10))
               setLookupError('')
+              setLookupErrorKind('not_found')
             }}
             placeholder={t('scan.vehiclePlaceholder')}
             error={lookupError}
@@ -645,50 +743,57 @@ export default function ScanPage() {
             onChange={(event) => {
               setQuery(event.target.value.toUpperCase())
               setLookupError('')
+              setLookupErrorKind('not_found')
             }}
             placeholder={t('scan.tokenPlaceholder')}
             error={lookupError}
             autoFocus
           />
         )}
-        {lookupError ? (
+        {lookupError && lookupErrorKind === 'not_found' ? (
           <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50/80 p-4 dark:border-blue-500/25 dark:bg-blue-500/10">
             <p className="text-xs font-semibold text-blue-950 dark:text-blue-200">
-              Not found in registered passes. Add as walk-in customer?
+              {t('scan.notFoundPrompt')}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setManualOpen(false)
-                stopStream(streamRef.current)
-                streamRef.current = null
-                navigate('/walk-in', {
-                  state: {
-                    vehicle: tab === 'vehicle' ? query : '',
-                    phone: tab === 'phone' ? query : '',
-                  },
-                })
-              }}
-              className="mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1868FE] text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.99]"
-            >
-              <UserRoundPlus className="h-4 w-4" aria-hidden="true" />
-              Add as Walk-in entry
-            </button>
+            {canWalkIn && (
+              <button
+                type="button"
+                onClick={() => {
+                  setManualOpen(false)
+                  stopCamera()
+                  navigate('/walk-in', {
+                    state: {
+                      vehicle: tab === 'vehicle' ? query : '',
+                      phone: tab === 'phone' ? query : '',
+                    },
+                  })
+                }}
+                className="mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1868FE] text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.99]"
+              >
+                <UserRoundPlus className="h-4 w-4" aria-hidden="true" />
+                {t('scan.addWalkIn')}
+              </button>
+            )}
           </div>
-        ) : (
+        ) : lookupError ? (
+          <div role="alert" className="mt-4 rounded-2xl border border-red-200 bg-red-50/80 p-4 dark:border-red-500/25 dark:bg-red-500/10">
+            <p className="text-xs font-semibold text-red-950 dark:text-red-200">{t('scan.scanErrorBody')}</p>
+            <p className="mt-1 break-words text-xs text-red-800 dark:text-red-200">{lookupError}</p>
+          </div>
+        ) : null}
+        {canWalkIn && (
           <div className="mt-4 flex items-center justify-between rounded-xl bg-navy-50 px-3.5 py-2.5 text-xs text-navy-600 dark:bg-white/[0.06] dark:text-navy-200">
-            <span>Customer without monthly pass?</span>
+            <span>{t('scan.walkinPrompt')}</span>
             <button
               type="button"
               onClick={() => {
                 setManualOpen(false)
-                stopStream(streamRef.current)
-                streamRef.current = null
+                stopCamera()
                 navigate('/walk-in')
               }}
               className="font-bold text-[#1868FE] hover:underline dark:text-blue-400"
             >
-              Add walk-in →
+              {t('admin.addWalkin')} →
             </button>
           </div>
         )}
@@ -700,32 +805,42 @@ export default function ScanPage() {
   )
 }
 
-function CameraError({ issue, onRetry, onManual }: { issue: CameraIssue | null; onRetry: () => void; onManual: () => void }) {
+function CameraError({ issue, onRetry, onManual, onClose }: { issue: CameraIssue | null; onRetry: () => void; onManual: () => void; onClose: () => void }) {
   const { t } = useSettings()
   const insecure = issue === 'insecure'
+  const denied = issue === 'denied'
+  const notFound = issue === 'notfound'
   const Icon = insecure ? CameraOff : Camera
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col overflow-y-auto bg-navy-950 px-5 pb-[max(env(safe-area-inset-bottom),20px)] pt-[max(env(safe-area-inset-top),16px)]">
       <div className="mx-auto w-full max-w-md">
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
           <span className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white/60">
-            {insecure ? 'HTTPS' : t('common.offline')}
+            {insecure ? 'HTTPS' : t('scan.cameraIssue')}
           </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('action.close')}
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur hover:bg-white/20"
+          >
+            <X className="h-6 w-6" aria-hidden="true" />
+          </button>
         </div>
         <div className="mt-10 flex flex-col items-center text-center">
           <span className="flex h-20 w-20 items-center justify-center rounded-3xl border border-white/15 bg-white/[0.06] text-sky-400">
             <Icon className="h-10 w-10" aria-hidden="true" />
           </span>
           <h2 className="mt-5 font-display text-2xl font-semibold">
-            {insecure ? t('scan.insecureTitle') : t('scan.cameraDeniedTitle')}
+            {insecure ? t('scan.insecureTitle') : denied ? t('scan.cameraDeniedTitle') : t('scan.cameraError')}
           </h2>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-navy-200">
-            {insecure ? t('scan.insecureBody') : t('scan.cameraDeniedBody')}
+            {insecure ? t('scan.insecureBody') : denied ? t('scan.cameraDeniedBody') : t('scan.cameraError')}
           </p>
         </div>
 
-        {!insecure && (
+        {denied && (
           <ol className="mt-7 space-y-2.5">
             {[t('scan.cameraStep1'), t('scan.cameraStep2'), t('scan.cameraStep3')].map((step, index) => (
               <li key={index} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5">
@@ -736,6 +851,11 @@ function CameraError({ issue, onRetry, onManual }: { issue: CameraIssue | null; 
               </li>
             ))}
           </ol>
+        )}
+        {notFound && (
+          <p className="mt-6 rounded-2xl border border-white/10 bg-white/[0.05] p-4 text-center text-sm text-navy-100">
+            {t('scan.cameraNotFoundBody')}
+          </p>
         )}
 
         <div className="mt-7 space-y-2.5">

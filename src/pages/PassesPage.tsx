@@ -25,7 +25,6 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { api } from '@/lib/api'
 import type { Pass, PassStatus, PayMode, PlanId, VehicleType } from '@/types'
 import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
@@ -49,6 +48,7 @@ import { UpiPaySheet } from '@/components/UpiPaySheet'
 import { PullToRefresh } from '@/components/PullToRefresh'
 import { ExportModal, type ExportFormat } from '@/components/ExportModal'
 import { exportPassesList } from '@/lib/export'
+import { createTranslator } from '@/lib/i18n'
 import { callNumber, openWhatsApp } from '@/lib/share'
 import {
   daysLeft,
@@ -125,11 +125,6 @@ export default function PassesPage() {
   const [endDate, setEndDate] = useState(isoDate(new Date(planEndDate('monthly', today))))
   const [amount, setAmount] = useState(proratedMonthlyPrice(today, settings.monthlyRate))
   const [paymentMode, setPaymentMode] = useState<PayMode>('cash')
-  const [availableAdvance, setAvailableAdvance] = useState(0)
-  const [useAdvance, setUseAdvance] = useState(false)
-  const [advanceToUse, setAdvanceToUse] = useState(0)
-  const [cashReceived, setCashReceived] = useState('')
-  const [saveChangeAsAdvance, setSaveChangeAsAdvance] = useState(true)
   const [notes, setNotes] = useState('')
   const [errors, setErrors] = useState<{ name?: string; phone?: string; vehicle?: string; dates?: string }>({})
   const [creating, setCreating] = useState(false)
@@ -186,13 +181,16 @@ export default function PassesPage() {
   )
 
   const sendReminder = (pass: Pass) => {
-    const message = t('admin.remindText', {
+    const tGu = createTranslator('gu')
+    const message = tGu('admin.remindText', {
       name: pass.name,
       site: settings.siteName,
-      date: formatDate(pass.endDate, lang),
+      date: formatDate(pass.endDate, 'gu'),
     })
     openWhatsApp(pass.phone, message)
-    void markReminder(pass.id, message)
+    void markReminder(pass.id, message).catch((error) => {
+      toast({ message: error instanceof Error ? error.message : t('toast.error'), tone: 'error' })
+    })
   }
 
   const openCreate = () => {
@@ -270,50 +268,12 @@ export default function PassesPage() {
       const dupVehicle = passes.find((p) => daysLeft(p.endDate) >= 0 && normalizePlate(p.vehicle) === cleanPlate)
       if (dupVehicle) next.vehicle = `Active pass already exists for ${formatPlate(cleanPlate)} (${dupVehicle.token})`
     }
-    if (!startDate || !endDate || new Date(endDate).getTime() < new Date(startDate).getTime()) {
+    if (!startDate || !endDate || startDate < today || new Date(endDate).getTime() < new Date(startDate).getTime()) {
       next.dates = t('passes.invalidDates')
     }
     setErrors(next)
     return Object.keys(next).length === 0
   }
-
-  useEffect(() => {
-    if (!formOpen) return
-    const clean = phone.replace(/\D/g, '').slice(-10)
-    if (clean.length < 10) {
-      setAvailableAdvance(0)
-      setUseAdvance(false)
-      setAdvanceToUse(0)
-      return
-    }
-    let active = true
-    void api
-      .khataByPhone(clean)
-      .then((res) => {
-        if (!active) return
-        const bal = res.balance?.balance ?? 0
-        setAvailableAdvance(bal)
-        if (bal > 0) {
-          setUseAdvance(true)
-          setAdvanceToUse(Math.min(bal, amount))
-        } else {
-          setUseAdvance(false)
-          setAdvanceToUse(0)
-        }
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [formOpen, phone, amount])
-
-  const effectiveAdvanceUsed = useAdvance ? Math.min(availableAdvance, Math.max(0, advanceToUse), amount) : 0
-  const remainingPayable = Math.max(0, amount - effectiveAdvanceUsed)
-  const cashChange =
-    paymentMode === 'cash' && remainingPayable > 0 && Number(cashReceived) > remainingPayable
-      ? Math.round((Number(cashReceived) - remainingPayable) * 100) / 100
-      : 0
-  const effectiveAdvanceSaved = cashChange > 0 && saveChangeAsAdvance ? cashChange : 0
 
   const submitCreate = async (transactionId?: string): Promise<boolean> => {
     setCreating(true)
@@ -329,8 +289,6 @@ export default function PassesPage() {
         amount,
         paymentMode,
         transactionId,
-        advanceUsed: effectiveAdvanceUsed,
-        advanceSaved: effectiveAdvanceSaved,
         notes,
       })
       toast({
@@ -351,7 +309,7 @@ export default function PassesPage() {
 
   const handleCreate = () => {
     if (!validateForm()) return
-    if (paymentMode === 'upi' && remainingPayable > 0) {
+    if (paymentMode === 'upi') {
       setFormOpen(false)
       setUpiOpen(true)
       return
@@ -370,10 +328,10 @@ export default function PassesPage() {
   }
 
   return (
-    <PullToRefresh onRefresh={() => refresh()}>
+    <PullToRefresh onRefresh={async () => { await refresh() }}>
       <div className="px-page py-4 lg:mx-auto lg:max-w-4xl lg:py-7">
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
             <p className="text-sm text-navy-500 dark:text-navy-200">{t('passes.subtitle')}</p>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold">
               <span className="text-[#15803D] dark:text-[#86EFAC]">{t('passes.activeCount', { n: counts.active })}</span>
@@ -383,20 +341,20 @@ export default function PassesPage() {
               <span className="text-[#991B1B] dark:text-[#FCA5A5]">{t('passes.expiredCount', { n: counts.expired })}</span>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-sm:w-full">
             {canExportReports && (
               <Button
                 variant="ghost"
                 icon={Download}
                 onClick={() => setExportOpen(true)}
                 disabled={!ready || list.length === 0}
-                className="min-h-[44px] shrink-0 px-3.5 text-sm"
+                className="min-h-[44px] shrink-0 px-3.5 text-sm max-sm:flex-1"
               >
                 {t('reports.export')}
               </Button>
             )}
             {canManagePasses && (
-              <Button onClick={openCreate} icon={Plus} className="min-h-[44px] shrink-0 px-3.5 text-sm">
+              <Button onClick={openCreate} icon={Plus} className="min-h-[44px] shrink-0 px-3.5 text-sm max-sm:flex-1">
                 {t('passes.new')}
               </Button>
             )}
@@ -594,8 +552,8 @@ export default function PassesPage() {
         title={t('passes.newTitle')}
         subtitle={t('passes.newSubtitle')}
         footer={
-          <Button full loading={creating} onClick={handleCreate} icon={paymentMode === 'upi' && remainingPayable > 0 ? QrCode : Ticket} className="min-h-[52px]">
-            {paymentMode === 'upi' && remainingPayable > 0 ? t('upi.showQr') : t('passes.create')}
+          <Button full loading={creating} onClick={handleCreate} icon={paymentMode === 'upi' ? QrCode : Ticket} className="min-h-[52px]">
+            {paymentMode === 'upi' ? t('upi.showQr') : t('passes.create')}
           </Button>
         }
       >
@@ -666,6 +624,7 @@ export default function PassesPage() {
               label={t('passes.start')}
               type="date"
               value={startDate}
+              min={today}
               onChange={(event) => changeStart(event.target.value)}
               icon={Calendar}
               required
@@ -695,76 +654,6 @@ export default function PassesPage() {
             onChange={(event) => setAmount(Math.max(0, Number(event.target.value) || 0))}
             icon={IndianRupee}
           />
-
-          {availableAdvance > 0 && (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">
-                    Available Advance Balance: {formatMoney(availableAdvance, lang)}
-                  </p>
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                    Remaining Payable: <span className="font-mono font-bold">{formatMoney(remainingPayable, lang)}</span>
-                  </p>
-                </div>
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-100">
-                  <input
-                    type="checkbox"
-                    checked={useAdvance}
-                    onChange={(e) => {
-                      setUseAdvance(e.target.checked)
-                      if (e.target.checked) setAdvanceToUse(Math.min(availableAdvance, amount))
-                    }}
-                    className="h-4 w-4 accent-emerald-600"
-                  />
-                  Use
-                </label>
-              </div>
-              {useAdvance && (
-                <div className="mt-2.5">
-                  <TextInput
-                    label="Advance Amount to Use (₹)"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={Math.min(availableAdvance, amount)}
-                    value={String(advanceToUse)}
-                    onChange={(e) =>
-                      setAdvanceToUse(Math.min(availableAdvance, amount, Math.max(0, Number(e.target.value) || 0)))
-                    }
-                    icon={IndianRupee}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {paymentMode === 'cash' && remainingPayable > 0 && (
-            <div className="space-y-2">
-              <TextInput
-                label="Cash Received (₹)"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                value={cashReceived}
-                onChange={(e) => setCashReceived(e.target.value)}
-                placeholder={String(remainingPayable)}
-                optionalLabel={t('common.optional')}
-                icon={Banknote}
-              />
-              {cashChange > 0 && (
-                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                  <span>Save {formatMoney(cashChange, lang)} change as Customer Advance Balance</span>
-                  <input
-                    type="checkbox"
-                    checked={saveChangeAsAdvance}
-                    onChange={(e) => setSaveChangeAsAdvance(e.target.checked)}
-                    className="h-4 w-4 accent-amber-600"
-                  />
-                </label>
-              )}
-            </div>
-          )}
 
           <div>
             <p className="label">{t('admin.paymentMode')}</p>
@@ -946,7 +835,7 @@ export default function PassesPage() {
 
       <UpiPaySheet
         open={upiOpen}
-        amount={remainingPayable}
+        amount={amount}
         note={vehicle ? `${t('upi.notePass', { name: name.trim() })} ${formatPlate(vehicle)}` : t('upi.notePass', { name: name.trim() })}
         confirmLabel={t('upi.confirmPass')}
         busy={creating}

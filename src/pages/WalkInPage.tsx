@@ -154,7 +154,7 @@ export default function WalkInPage() {
     return Object.keys(next).length === 0
   }
 
-  const submitWalkIn = async (): Promise<boolean> => {
+  const submitWalkIn = async (transactionId?: string): Promise<boolean> => {
     setSaving(true)
     try {
       const entry = await addWalkIn({
@@ -165,6 +165,7 @@ export default function WalkInPage() {
         photo: photo?.dataUrl,
         amount,
         paymentMode,
+        transactionId,
       })
       vibrate(HAPTIC.success, settings.haptics)
       setUpiOpen(false)
@@ -211,7 +212,7 @@ export default function WalkInPage() {
           <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#DCFCE7] text-[#15803D] dark:bg-[#16A34A]/20 dark:text-[#86EFAC]">
             <CheckCircle2 className="h-9 w-9" aria-hidden="true" />
           </span>
-          <h1 className="mt-4 font-display text-2xl font-bold text-navy-900 dark:text-white">{t('walkin.saved')}</h1>
+          <h2 className="mt-4 font-display text-2xl font-bold text-navy-900 dark:text-white">{t('walkin.saved')}</h2>
           <p className="mt-1 text-sm text-navy-500 dark:text-navy-200">
             {t('walkin.savedBody', {
               name: saved.name,
@@ -256,7 +257,7 @@ export default function WalkInPage() {
   }
 
   return (
-    <PullToRefresh onRefresh={() => refresh()}>
+    <PullToRefresh onRefresh={async () => { await refresh() }}>
       <div className="px-page py-4 lg:mx-auto lg:max-w-2xl lg:py-7">
         <p className="text-sm text-navy-500 dark:text-navy-200">{t('walkin.subtitle')}</p>
 
@@ -462,7 +463,7 @@ export default function WalkInPage() {
         onClose={() => {
           if (!saving) setUpiOpen(false)
         }}
-        onConfirm={() => void submitWalkIn()}
+        onConfirm={(transactionId) => void submitWalkIn(transactionId)}
       />
     </PullToRefresh>
   )

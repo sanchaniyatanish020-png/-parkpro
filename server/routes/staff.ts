@@ -88,8 +88,10 @@ function summarizeMonth(
     .reduce((sum, l) => sum + (l.leaveType === 'half' ? 0.5 : 1), 0)
   const pendingLeaves = monthLeaves.filter((l) => l.status === 'pending').length
   const baseSalary = user.monthlySalary ?? 0
+  const standardHours = daysInMonth * 8
+  const effectiveHourlyRate = baseSalary > 0 ? baseSalary / standardHours : (user.hourlyRate ?? 0)
   const leaveDeduction = baseSalary > 0 ? Math.round((baseSalary / daysInMonth) * totalLeaves) : 0
-  const calculatedSalary = Math.max(0, Math.round(baseSalary - leaveDeduction))
+  const calculatedSalary = Math.max(0, Math.round((totalMinutes / 60) * effectiveHourlyRate))
   const daysWorked = new Set(monthSessions.map((s) => toLocalDateKey(s.loginAt))).size
   const isOnline = allSessions.some((s) => !s.logoutAt)
   const lastLoginAt = allSessions[0]?.loginAt
@@ -101,6 +103,8 @@ function summarizeMonth(
     summary: {
       totalMinutes,
       totalHours,
+      hourlyRate: Math.round(effectiveHourlyRate * 100) / 100,
+      standardHours,
       calculatedSalary,
       leaveDeduction,
       totalLeaves,

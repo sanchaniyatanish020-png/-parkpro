@@ -27,6 +27,7 @@ export const env = {
   jwtSecret,
   dbPath: process.env.DB_PATH ?? resolve(process.cwd(), 'data', 'parkpro.db'),
   demoLogin: process.env.DEMO_LOGIN ? process.env.DEMO_LOGIN === 'true' : !isProd,
+  seedDemoData: process.env.SEED_DEMO_DATA ? process.env.SEED_DEMO_DATA === 'true' : !isProd,
   isProd,
   tokenTtl: '7d' as const,
   whatsappToken: process.env.WHATSAPP_TOKEN?.trim() ?? '',

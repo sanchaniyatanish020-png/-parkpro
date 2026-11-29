@@ -53,6 +53,7 @@ Copy `.env.example` to `.env` (or `.env.local`) and adjust:
 | `JWT_SECRET` | dev fallback | **Required in production** — 32+ random characters, the server refuses to start without it |
 | `DB_PATH` | `data/parkpro.db` | SQLite file location (PITR: back this file up) |
 | `DEMO_LOGIN` | on in dev, **off in production** | Exposes `POST /api/auth/demo` and the login demo buttons |
+| `SEED_DEMO_DATA` | on in dev, **off in production** | Seeds sample passes, scans and walk-ins on a fresh database |
 | `SEED_ADMIN_PASSWORD` / `SEED_STAFF_PASSWORD` | random in production, `admin123` / `staff123` in dev | Initial passwords for seeded accounts (first run only). In production a random password is generated and printed once if unset. |
 
 ---
@@ -60,12 +61,12 @@ Copy `.env.example` to `.env` (or `.env.local`) and adjust:
 ## Architecture
 
 - **Server is the source of truth.** Passes, scans, walk-ins, logs, users and site settings live in SQLite (`data/parkpro.db`, WAL mode).
-- **Auth:** `POST /api/auth/login` returns a JWT (7 days). Role `owner` or `staff` is embedded in the token and checked on every request. Passwords are bcrypt hashes (minimum 8 characters). Failed logins are throttled (12 per 5 minutes per IP) and reset on success. Responses carry `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and HSTS (production).
+- **Auth:** `POST /api/auth/login` returns a JWT (7 days). Role `owner` or `staff` is embedded in the token and checked on every request. Passwords are bcrypt hashes (minimum 8 characters). Failed logins are throttled (12 per 5 minutes per IP), and accounts lock for 15 minutes after 5 failures; aliases resolve to the same account lock. Responses carry `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and HSTS (production).
 - **Bootstrap:** after sign-in the client fetches `GET /api/bootstrap` once and mirrors the payload into IndexedDB (`parkpro-cache`) for instant loads and offline reads.
 - **Real-time:** successful writes broadcast a change ping to open devices over Server-Sent Events (`GET /api/events`), so an admin dashboard reflects a staff scan within a second without refreshing. Because `EventSource` cannot send an `Authorization` header, the stream is authenticated by a 10-minute ticket (`POST /api/events/ticket`), not the session JWT. If a proxy blocks streams, the client falls back to polling every 20 s while the tab is visible.
-- **Gate scans:** online scans call `POST /api/scans/scan` for the authoritative decision (valid/expiring/expired/unknown, alternating IN/OUT) and record the event. Offline scans are computed locally with the same rules, queued in IndexedDB, and uploaded via `POST /api/sync` when the connection returns.
+- **Gate scans:** online scans call `POST /api/scans/scan` for the authoritative decision (valid/expiring/expired/unknown, alternating IN/OUT) and record the event with a client event ID for safe retries. Offline scans are computed locally with the same rules, queued in IndexedDB, and reconciled by the server via `POST /api/sync` when the connection returns.
 - **Writes that need the server:** creating/renewing/deleting passes, editing site settings and resetting demo data require connectivity (owner role). Walk-ins and scans queue offline and sync automatically.
-- **Lock screen** (auto-lock, biometric) is device-local by design and works offline; it mirrors the last password on the device at sign-in/password change.
+- **Lock screen** re-authenticates the account with the server. A salted, per-session verifier allows offline unlock after password sign-in without storing the plaintext password; demo sessions need connectivity to unlock.
 
 ### Roles
 
@@ -85,6 +86,7 @@ All routes are under `/api` and (except auth/health) require `Authorization: Bea
 | `GET /health` | public | Liveness + demo flag |
 | `POST /auth/login` | public | Username/password → JWT |
 | `POST /auth/demo` | public | One-click demo login (`{ role }`) |
+| `POST /auth/unlock` | any | Re-authenticate the active session before unlocking |
 | `GET /auth/me` | any | Validate session |
 | `POST /auth/password` | any | Change own password |
 | `GET /bootstrap` | any | Site + passes + scans + walk-ins + logs snapshot |
@@ -123,10 +125,10 @@ Errors return `{ "error": "message" }` with 400/401/403/404/413/500.
 - Passes: search and status filters, create pass bottom sheet with validation, pass detail with printable/shareable QR card (PNG download, Web Share / WhatsApp), renew and delete.
 - Reports: 7/30/90-day range, revenue, passes sold, average value, renewals, daily collections, hourly entries, plan mix, vehicle mix, export.
 - Logs: scans, passes, sync, auth and system events stored in the database, grouped by day, with clear-log confirmation.
-- Settings: profile/site/capacity (owner edits), theme, EN/HI/GU language, text size, sound/haptics, notifications, password change, auto-lock, biometric unlock, install guide, offline simulation, demo reset.
+- Settings: profile/site/capacity (owner edits), theme, EN/HI/GU language, text size, sound/haptics, notifications, password change, auto-lock, install guide, offline simulation, demo reset.
 
 **Cross-cutting**
-- Installable PWA with update-available prompt and install guide.
+- Installable PWA with automatic updates and an install guide.
 - Offline queue with pending badge and automatic upload when the network returns.
 - Live dashboards: scans, walk-ins, pass changes and log events reach every open device over SSE, with a polling fallback when streams are blocked.
 - WCAG AA contrast, 48 px targets, safe-area insets, reduced-motion support, dark mode.
@@ -159,10 +161,9 @@ The UI is mobile-first; desktop gets a sidebar and wider content columns at ≥1
 
 ## PWA / offline behavior
 
-- Workbox precaches the app shell, falls back to `/index.html` for navigation, and keeps `/api/*` out of the SPA fallback.
-- `/api/passes`: NetworkFirst (3 s timeout); other `/api/*`: NetworkFirst (4 s). Images: CacheFirst.
-- IndexedDB (`parkpro-cache`) mirrors server data and holds the pending queue, so an offline scan or walk-in is never lost.
-- `registerType: 'prompt'` shows the in-app "Update available" toast.
+- Workbox precaches the app shell and falls back to `/index.html` for navigation; `/api/*` is never cached by the service worker.
+- Authenticated API responses are network-only. IndexedDB (`parkpro-cache`) mirrors server data and holds the pending queue, so an offline scan or walk-in is never lost.
+- The production app registers the generated service worker automatically. Updates are applied with `registerType: 'autoUpdate'`.
 
 To test offline: `npm run build && npm start`, open `http://localhost:4000`, sign in, reload once so the service worker takes control, then use **Settings → Offline → Simulate offline** (or DevTools). Record a scan or walk-in, reload offline, go back online and watch the queue upload (`/api/sync`).
 
@@ -215,6 +216,49 @@ server {
 
 The API already sends `X-Accel-Buffering: no`, which disables nginx buffering; the explicit block keeps the setting even if the header is stripped. If a corporate proxy drops event streams, the app polls every 20 s instead, so dashboards still update.
 
+**BigRock VPS (Ubuntu + Nginx)**
+
+1. Point the domain's DNS A record to the VPS IP. Allow inbound ports 22, 80 and 443 only.
+2. Install Node 24, Nginx, Certbot and PM2:
+   ```bash
+   curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+   sudo apt-get install -y nodejs nginx certbot
+   sudo npm install -g pm2
+   ```
+3. Create the app, database and backup directories, then deploy this repository:
+   ```bash
+   sudo useradd --system --home-dir /var/www/parkpro --shell /bin/bash parkpro
+   sudo mkdir -p /var/lib/parkpro /var/backups/parkpro
+   sudo chown -R parkpro:parkpro /var/www/parkpro /var/lib/parkpro /var/backups/parkpro
+   sudo -u parkpro git clone https://github.com/sanchaniyatanish020-png/-parkpro.git /var/www/parkpro
+   cd /var/www/parkpro
+   cp .env.production.example .env
+   ```
+4. Edit `.env`: generate `JWT_SECRET` with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and set strong owner/staff passwords. Keep `DEMO_LOGIN=false` and `SEED_DEMO_DATA=false` for a clean client launch.
+5. Build and start under PM2:
+   ```bash
+   npm ci
+   npm run build
+   sudo -u parkpro pm2 start ecosystem.config.cjs
+   sudo -u parkpro pm2 save
+   sudo env PATH=$PATH pm2 startup systemd -u parkpro --hp /var/www/parkpro
+   ```
+6. Obtain the certificate, copy `deploy/bigrock-nginx.conf.example` to `/etc/nginx/sites-available/parkpro`, replace `YOUR_DOMAIN`, then enable the site:
+   ```bash
+   sudo mkdir -p /var/www/html
+   sudo certbot certonly --webroot -w /var/www/html -d your-domain.com
+   sudo cp /var/www/parkpro/deploy/bigrock-nginx.conf.example /etc/nginx/sites-available/parkpro
+   sudo nano /etc/nginx/sites-available/parkpro
+   sudo ln -s /etc/nginx/sites-available/parkpro /etc/nginx/sites-enabled/parkpro
+   sudo nginx -t
+   sudo systemctl reload nginx
+   ```
+7. Add a nightly consistent SQLite snapshot to `parkpro`'s crontab:
+   ```cron
+   0 2 * * * cd /var/www/parkpro && /usr/bin/node scripts/backup-sqlite.mjs /var/lib/parkpro/parkpro.db /var/backups/parkpro
+   ```
+8. Verify `https://your-domain.com/api/health` returns `{"ok":true,"demoLogin":false}` before sharing the site.
+
 ---
 
 ## Project structure
@@ -231,14 +275,13 @@ server/                Express API
   routes/              auth, passes, scans, walkins, logs, site, sync, demo, bootstrap, events
 src/
   App.tsx              lazy routes + owner-only guards
-  components/          AppShell, Header, BottomNav, Sidebar, Sheet, PassCard, QrCode,
-                       LockScreen, InstallPrompt, UpdateToast, PullToRefresh, SwipeableCard, ...
+  components/          AppShell, Header, BottomNav, Sidebar, Sheet, PassCard, LockScreen,
+                       PullToRefresh, SwipeableCard, ...
   pages/               Login, Scan, Parked, WalkIn, History, Settings,
-                       AdminHome, Passes, PassDetail, Reports, Logs
+                       AdminHome, Passes, PassDetail, Reports, Employees, Reminders
   state/               Settings, Toast, Auth (JWT), Data (cache + offline queue)
   lib/                 api (fetch client), live (SSE + polling fallback), db
-                       (IndexedDB cache), camera, share, biometric, notifications,
-                       i18n, utils
+                       (IndexedDB cache), camera, share, notifications, i18n, utils
 public/                login-bg.webp/jpg (login background), og-cover.jpg, icons,
                        splash screens, fonts
 data/                  parkpro.db (created at runtime, git-ignored)
@@ -251,7 +294,6 @@ data/                  parkpro.db (created at runtime, git-ignored)
 - SQLite is single-writer. That is plenty for one parking site; for horizontal scaling, move to Postgres behind the same repository interface.
 - Push notifications while the app is fully closed need a Web Push subscription service; in-app and open-tab notifications work today.
 - Pass create/renew/delete and site settings require connectivity; gate scans and walk-ins work offline.
-- The lock screen is device-local (offline-first); server auth protects the API.
+- The lock screen re-authenticates with the server; password sessions also keep a salted offline verifier. Demo sessions need connectivity to unlock.
 - iOS does not support the Vibration API or background Web Push for home-screen web apps the same way Android does.
 - Web Share with files may fall back to a PNG download on unsupported browsers.
-- Biometric unlock depends on WebAuthn platform authenticator support.

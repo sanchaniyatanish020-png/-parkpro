@@ -48,12 +48,13 @@ const AUTO_LOCK = [
 
 export default function SettingsPage() {
   const { settings, update, t, lang } = useSettings()
-  const { role, can, signOut, changePassword } = useAuth()
+  const { role, name: authName, can, signOut, changePassword } = useAuth()
   const { stats, pendingCount, lastSync, online, syncing, syncNow, reset, updateSite } = useData()
   const { toast } = useToast()
   const navigate = useNavigate()
   const isOwner = role === 'owner'
-  const canEditSite = can('siteSettings')
+  const canEditSite = isOwner || can('siteSettings')
+  const displayName = isOwner ? (settings.ownerName || authName || 'Bhavesh Porva') : (authName || settings.staffName)
 
   const [permission, setPermission] = useState(() => notificationPermission())
   const [passwordOpen, setPasswordOpen] = useState(false)
@@ -86,8 +87,17 @@ export default function SettingsPage() {
   }
 
   const testNotification = async () => {
+    const currentPermission = notificationPermission()
+    if (currentPermission !== 'granted') {
+      setPermission(currentPermission)
+      toast({
+        message: currentPermission === 'unsupported' ? t('settings.notifsUnsupported') : t('settings.notifsBlocked'),
+        tone: 'warning',
+      })
+      return
+    }
     await showLocalNotification(t('notif.testTitle'), t('notif.testBody'), 'parkpro-test')
-    toast({ message: t('settings.testNotifSent'), tone: 'success' })
+    toast({ message: t('settings.testNotifRequested'), tone: 'info' })
   }
 
   const openChangePin = () => {
@@ -172,12 +182,14 @@ export default function SettingsPage() {
       </Badge>
     )
 
+  const lastSyncLabel = lastSync ? formatDateTime(lastSync, lang) : '—'
+
   return (
     <div className="px-page py-4 lg:mx-auto lg:max-w-2xl lg:py-7">
       <div className="flex items-center gap-3 rounded-2xl bg-navy-900 p-4 text-white dark:bg-white/[0.06]">
-        <Avatar name={role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName} size="lg" className="bg-white/10 text-white" />
+        <Avatar name={displayName} size="lg" className="bg-white/10 text-white" />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-display text-lg font-semibold">{role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName}</p>
+          <p className="truncate font-display text-lg font-semibold">{displayName}</p>
           <p className="text-xs text-navy-300">
             {role === 'owner' ? t('auth.owner') : t('auth.gateStaff')} · {settings.siteName}
           </p>
@@ -185,7 +197,9 @@ export default function SettingsPage() {
         <button
           type="button"
           onClick={() => setDetailsOpen((v) => !v)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white ring-1 ring-white/20 transition hover:bg-white/25 active:scale-95"
+          aria-expanded={detailsOpen}
+          aria-controls="settings-profile"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white ring-1 ring-white/20 transition hover:bg-white/25 active:scale-95"
         >
           <span aria-hidden="true">{detailsOpen ? '🙈' : '👁️'}</span>
           <span>{t('common.details')}</span>
@@ -193,13 +207,14 @@ export default function SettingsPage() {
       </div>
 
       {detailsOpen && (
-      <Group title={t('settings.profile')} icon={UserRound}>
+      <Group id="settings-profile" title={t('settings.profile')} icon={UserRound}>
         <div className="py-3">
           <TextInput
             label={role === 'owner' ? t('auth.owner') : t('settings.yourName')}
-            value={role === 'owner' ? (settings.ownerName || 'Bhavesh Porva') : settings.staffName}
+            value={displayName}
             onChange={(event) => update(role === 'owner' ? { ownerName: event.target.value } : { staffName: event.target.value })}
             autoComplete="name"
+            disabled={!isOwner}
           />
         </div>
         <div className="py-3">
@@ -230,7 +245,7 @@ export default function SettingsPage() {
             value={settings.upiId}
             onChange={(event) => update({ upiId: event.target.value })}
             onBlur={canEditSite ? () => void saveUpiId() : undefined}
-            hint={canEditSite ? t('settings.upiIdHelp') : undefined}
+            hint={canEditSite ? t('settings.upiIdHelp') : t('settings.ownerOnlyUpi')}
             placeholder="name@okhdfcbank"
             autoComplete="off"
             autoCapitalize="none"
@@ -244,7 +259,7 @@ export default function SettingsPage() {
             value={settings.upiName}
             onChange={(event) => update({ upiName: event.target.value })}
             onBlur={canEditSite ? () => void saveUpiName() : undefined}
-            hint={canEditSite ? t('settings.upiNameHelp') : undefined}
+            hint={canEditSite ? t('settings.upiNameHelp') : t('settings.ownerOnlyUpi')}
             placeholder={settings.ownerName || settings.siteName}
             autoComplete="off"
             autoCapitalize="words"
@@ -267,7 +282,7 @@ export default function SettingsPage() {
               { id: 'dark', label: t('settings.themeDark'), icon: Moon },
             ]}
           />
-          <p className="mt-1.5 text-xs text-navy-400 dark:text-navy-300">{t('settings.appearanceHelp')}</p>
+          <p className="mt-1.5 text-xs text-navy-500 dark:text-navy-300">{t('settings.appearanceHelp')}</p>
         </div>
         <div className="py-1">
           <SelectInput
@@ -297,7 +312,7 @@ export default function SettingsPage() {
               { id: '1.25', label: '125%' },
             ]}
           />
-          <p className="mt-1.5 text-xs text-navy-400 dark:text-navy-300">{t('settings.textSizeHelp')}</p>
+          <p className="mt-1.5 text-xs text-navy-500 dark:text-navy-300">{t('settings.textSizeHelp')}</p>
         </div>
         <Toggle
           checked={settings.sound}
@@ -358,7 +373,7 @@ export default function SettingsPage() {
               {t('settings.testNotif')}
             </Button>
           )}
-          <p className="text-xs leading-relaxed text-navy-400 dark:text-navy-300">{t('settings.notifsHint')}</p>
+          <p className="text-xs leading-relaxed text-navy-500 dark:text-navy-300">{t('settings.notifsHint')}</p>
         </div>
       </Group>
 
@@ -400,23 +415,28 @@ export default function SettingsPage() {
       <Group title={t('settings.offline')} icon={CloudOff}>
         <div className="grid grid-cols-3 gap-2 py-3">
           <div className="rounded-xl bg-navy-50 p-2.5 text-center dark:bg-white/5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-navy-400 dark:text-navy-300">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-500 dark:text-navy-300">
               {t('settings.cachedPasses')}
             </p>
             <p className="mt-0.5 font-mono text-base font-semibold text-navy-900 dark:text-white">{stats.totalPasses}</p>
           </div>
           <div className="rounded-xl bg-navy-50 p-2.5 text-center dark:bg-white/5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-navy-400 dark:text-navy-300">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-500 dark:text-navy-300">
               {t('settings.pendingQueue')}
             </p>
             <p className="mt-0.5 font-mono text-base font-semibold text-[#9A3412] dark:text-[#FDBA74]">{pendingCount}</p>
           </div>
           <div className="rounded-xl bg-navy-50 p-2.5 text-center dark:bg-white/5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-navy-400 dark:text-navy-300">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-500 dark:text-navy-300">
               {t('settings.lastSync')}
             </p>
-            <p className="mt-0.5 truncate text-xs font-semibold text-navy-900 dark:text-white">
-              {lastSync ? formatDateTime(lastSync, lang) : '—'}
+            <p className="mt-0.5 truncate text-xs font-semibold text-navy-900 dark:text-white" title={lastSyncLabel}>
+              {lastSync ? (
+                <time dateTime={lastSync}>
+                  <span className="block truncate" aria-hidden="true">{lastSyncLabel}</span>
+                  <span className="sr-only">{lastSyncLabel}</span>
+                </time>
+              ) : '—'}
             </p>
           </div>
         </div>
@@ -432,7 +452,7 @@ export default function SettingsPage() {
             {online ? <Wifi className="h-3.5 w-3.5" aria-hidden="true" /> : <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />}
             {online ? t('settings.readyOffline') : t('common.offline')}
           </span>
-          <span className="ml-auto text-[11px] text-navy-400 dark:text-navy-300">
+          <span className="ml-auto text-[11px] text-navy-500 dark:text-navy-300">
             {t('settings.pendingQueue')}: <span className="font-mono font-semibold">{pendingCount}</span>
           </span>
         </div>
@@ -459,7 +479,7 @@ export default function SettingsPage() {
             description={t('settings.simulateOfflineDesc')}
           />
         </div>
-        <p className="pb-3 pt-1 text-xs leading-relaxed text-navy-400 dark:text-navy-300">{t('settings.syncHint')}</p>
+        <p className="pb-3 pt-1 text-xs leading-relaxed text-navy-500 dark:text-navy-300">{t('settings.syncHint')}</p>
       </Group>
 
       <Group title={t('settings.role')} icon={Languages}>
@@ -473,7 +493,7 @@ export default function SettingsPage() {
           {role === 'owner' ? (
             <Link
               to="/parked"
-              className="flex min-h-[44px] items-center gap-1 rounded-xl px-3 text-xs font-bold text-amber-700 dark:text-amber-400"
+              className="flex min-h-[44px] items-center gap-1 rounded-xl px-3 text-xs font-bold text-amber-800 dark:text-amber-300"
             >
               {t('settings.gateScanner')}
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -482,7 +502,7 @@ export default function SettingsPage() {
             <Link
               to="/login"
               onClick={signOut}
-              className="flex min-h-[44px] items-center gap-1 rounded-xl px-3 text-xs font-bold text-amber-700 dark:text-amber-400"
+              className="flex min-h-[44px] items-center gap-1 rounded-xl px-3 text-xs font-bold text-amber-800 dark:text-amber-300"
             >
               {t('settings.switchPanel')}
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -494,22 +514,22 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-center gap-2 py-3">
             <span className="w-full text-xs font-semibold text-navy-500 dark:text-navy-300">{t('panel.admin')}</span>
             {(can('dashboard') || can('revenue')) && (
-              <Link to="/admin" className="rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
+              <Link to="/admin" className="inline-flex min-h-[44px] items-center rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
                 {t('nav.home')}
               </Link>
             )}
             {can('passes') && (
-              <Link to="/admin/passes" className="rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
+              <Link to="/admin/passes" className="inline-flex min-h-[44px] items-center rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
                 {t('nav.passes')}
               </Link>
             )}
             {can('reports') && (
-              <Link to="/admin/reports" className="rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
+              <Link to="/admin/reports" className="inline-flex min-h-[44px] items-center rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
                 {t('nav.reports')}
               </Link>
             )}
             {can('employees') && (
-              <Link to="/admin/employees" className="rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
+              <Link to="/admin/employees" className="inline-flex min-h-[44px] items-center rounded-xl bg-navy-50 px-3 py-1.5 text-xs font-semibold text-navy-800 dark:bg-white/10 dark:text-white">
                 {t('nav.employees')}
               </Link>
             )}
@@ -550,7 +570,7 @@ export default function SettingsPage() {
 
       {!isOwner && <StaffLeaveSection />}
 
-      <p className="mt-5 text-center text-[11px] leading-relaxed text-navy-400 dark:text-navy-300">
+      <p className="mt-5 text-center text-[11px] leading-relaxed text-navy-500 dark:text-navy-300">
         ParkPro · {t('app.tagline')}
         <br />
         {t('logs.localNote')}

@@ -46,6 +46,19 @@ input:autofill {
   -webkit-text-fill-color: #1e293b;
 }
 
+.dark input:-webkit-autofill,
+.dark input:-webkit-autofill:hover,
+.dark input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #071527 inset;
+  -webkit-text-fill-color: #F8FAFC;
+  caret-color: #F8FAFC;
+  transition: background-color 9999s ease-out 0s;
+}
+.dark input:autofill {
+  box-shadow: 0 0 0 1000px #071527 inset;
+  -webkit-text-fill-color: #F8FAFC;
+}
+
 @layer base {
   :root {
     --font-scale: 1;
@@ -94,6 +107,14 @@ input:autofill {
   select,
   textarea {
     font-size: max(16px, 1rem);
+  }
+
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: max(16px, 1rem) !important;
+    }
   }
 
   ::selection {

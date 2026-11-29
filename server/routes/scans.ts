@@ -1,10 +1,10 @@
 import { Router } from 'express'
-import type { Direction, ScanEvent, ScanOutcome } from '../../src/types'
-import { daysLeft, passStatus, uid } from '../../src/lib/utils'
+import type { ScanEvent } from '../../src/types'
+import { daysLeft, uid } from '../../src/lib/utils'
 import { authenticate, requirePermission } from '../auth'
 import { parseScanBody } from '../parsers'
-import { findPassByQuery, lastRealScan, listScans, upsertScan } from '../repository'
-import { asObject, oneOf, str } from '../validate'
+import { listScans, reconcileScans } from '../repository'
+import { asObject, fail, oneOf, optionalStr, str } from '../validate'
 
 const router = Router()
 router.use(authenticate)
@@ -18,54 +18,36 @@ router.post('/scan', requirePermission('scan'), (req, res) => {
   const body = asObject(req.body)
   const text = str(body.text, 'Pass code', { max: 512 })
   const source = oneOf(body.source, 'Source', ['camera', 'manual'] as const)
-  const at = new Date().toISOString()
-
-  const pass = findPassByQuery(text)
-  if (!pass) {
-    const event: ScanEvent = {
-      id: uid('s_'),
-      token: text.slice(0, 48),
-      direction: 'DENIED',
-      outcome: 'unknown',
-      at,
-      source,
-      synced: true,
-    }
-    upsertScan(event)
-    res.json({ outcome: event.outcome, direction: event.direction, at, message: text.slice(0, 48), event })
-    return
-  }
-
-  const status = passStatus(pass)
-  const last = lastRealScan(pass.id)
-  const nextDirection: Direction = last?.direction === 'IN' ? 'OUT' : 'IN'
-  const outcome: ScanOutcome = status === 'expired' ? 'expired' : status === 'expiring' ? 'expiring' : 'success'
-  const direction: Direction = status === 'expired' ? 'DENIED' : nextDirection
-
+  const eventId = optionalStr(body.eventId, 'Event id', 64)
+  if (eventId && !/^s_[a-z0-9_-]+$/i.test(eventId)) fail(400, 'eventId must be a client-generated scan event id')
   const event: ScanEvent = {
-    id: uid('s_'),
-    passId: pass.id,
-    token: pass.token,
-    name: pass.name,
-    phone: pass.phone,
-    vehicle: pass.vehicle,
-    photo: pass.photo,
-    direction,
-    outcome,
-    at,
+    id: eventId ?? uid('s_'),
+    token: text.slice(0, 48),
+    direction: 'DENIED',
+    outcome: 'unknown',
+    at: new Date().toISOString(),
     source,
     synced: true,
   }
-  upsertScan(event)
+  const { event: saved, pass } = reconcileScans([event])[0]
 
-  res.json({ outcome, direction, pass, daysLeft: daysLeft(pass.endDate), at, event })
+  res.json({
+    outcome: saved.outcome,
+    direction: saved.direction,
+    pass,
+    daysLeft: pass ? daysLeft(pass.endDate) : undefined,
+    at: saved.at,
+    message: saved.token,
+    event: saved,
+    notFound: saved.outcome === 'unknown',
+  })
 })
 
 /** Records an event produced while the device was offline. */
 router.post('/', requirePermission('scan'), (req, res) => {
   const event = parseScanBody(req.body)
-  upsertScan(event)
-  res.status(201).json({ scan: event })
+  const saved = reconcileScans([event])[0].event
+  res.status(201).json({ scan: saved })
 })
 
 export default router

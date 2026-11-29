@@ -6,6 +6,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { SettingsProvider } from '@/state/SettingsContext'
 import { ToastProvider } from '@/state/ToastContext'
 import { AuthProvider } from '@/state/AuthContext'
+import { registerSW } from 'virtual:pwa-register'
 import '@/index.css'
 
 if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -21,6 +22,13 @@ if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' i
       )
       .catch(() => {})
   }
+}
+
+if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  if (typeof caches !== 'undefined') {
+    void Promise.all(['parkpro-api', 'parkpro-passes'].map((key) => caches.delete(key))).catch(() => {})
+  }
+  registerSW({ immediate: true })
 }
 
 createRoot(document.getElementById('root')!).render(

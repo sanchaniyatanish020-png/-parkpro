@@ -4,13 +4,6 @@ export const SETTINGS_KEY = 'parkpro.settings.v1'
 export const AUTH_KEY = 'parkpro.auth.v1'
 export const SESSION_KEY = 'parkpro.session.v1'
 
-export const PIN_STAFF = '1234'
-export const PIN_OWNER = '4321'
-
-export const DEFAULT_ADMIN_USERNAME = 'admin'
-export const DEFAULT_ADMIN_PASSWORD = 'admin123'
-export const DEFAULT_STAFF_USERNAME = 'staff'
-export const DEFAULT_STAFF_PASSWORD = 'staff123'
 export const DEFAULT_OWNER_NAME = 'Bhavesh Porva'
 
 export const defaultSettings: AppSettings = {
@@ -20,12 +13,6 @@ export const defaultSettings: AppSettings = {
   sound: true,
   haptics: true,
   autoLockMin: 10,
-  adminUsername: DEFAULT_ADMIN_USERNAME,
-  adminPassword: DEFAULT_ADMIN_PASSWORD,
-  staffUsername: DEFAULT_STAFF_USERNAME,
-  staffPassword: DEFAULT_STAFF_PASSWORD,
-  pin: PIN_STAFF,
-  ownerPin: PIN_OWNER,
   rememberDevice: true,
   capacity: 120,
   monthlyRate: 1800,
@@ -53,11 +40,14 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
     if (!raw) return defaultSettings
-    const parsed = JSON.parse(raw) as Partial<AppSettings>
+    const parsed = JSON.parse(raw) as Partial<AppSettings> & Record<string, unknown>
+    for (const key of ['adminUsername', 'adminPassword', 'staffUsername', 'staffPassword', 'pin', 'ownerPin']) {
+      delete parsed[key]
+    }
     return {
       ...defaultSettings,
       ...parsed,
-      theme: parsed.theme && parsed.theme !== 'system' ? parsed.theme : 'light',
+      theme: parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system' ? parsed.theme : 'light',
       ownerName: parsed.ownerName || DEFAULT_OWNER_NAME,
       notifications: { ...defaultSettings.notifications, ...parsed.notifications },
     }
@@ -95,10 +85,4 @@ export function applyLanguage(lang: Lang) {
 
 export function applyFontScale(scale: number) {
   document.documentElement.style.setProperty('--font-scale', String(scale))
-}
-
-export function passwordForRole(role: AppSettings['role'], settings: AppSettings): string {
-  return role === 'owner'
-    ? settings.adminPassword || DEFAULT_ADMIN_PASSWORD
-    : settings.staffPassword || DEFAULT_STAFF_PASSWORD
 }

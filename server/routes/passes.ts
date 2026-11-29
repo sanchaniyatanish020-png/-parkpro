@@ -2,7 +2,6 @@ import { Router } from 'express'
 import { authenticate, requirePermission } from '../auth'
 import { parsePassBody } from '../parsers'
 import {
-  applyKhataTransaction,
   deletePass,
   findActivePassByPhone,
   findActivePassByVehicle,
@@ -11,7 +10,7 @@ import {
   tokenExists,
   upsertPass,
 } from '../repository'
-import { asObject, fail, num } from '../validate'
+import { asObject, fail } from '../validate'
 
 const router = Router()
 router.use(authenticate)
@@ -45,49 +44,6 @@ router.post('/', requirePermission('managePasses'), (req, res) => {
   const dupVehicle = findActivePassByVehicle(pass.vehicle)
   if (dupVehicle) fail(409, `An active pass already exists for vehicle ${pass.vehicle} (Pass: ${dupVehicle.token})`)
 
-  const advanceUsed = rawBody.advanceUsed == null ? 0 : num(rawBody.advanceUsed, 'Advance used', { min: 0, max: 1_000_000 })
-  const advanceSaved = rawBody.advanceSaved == null ? 0 : num(rawBody.advanceSaved, 'Advance saved', { min: 0, max: 1_000_000 })
-
-  if (advanceUsed > pass.amount) {
-    fail(400, 'Advance used cannot exceed pass amount')
-  }
-
-  if (advanceUsed > 0) {
-    try {
-      applyKhataTransaction({
-        phone: pass.phone,
-        customerName: pass.name,
-        vehicle: pass.vehicle,
-        passId: pass.id,
-        passToken: pass.token,
-        type: 'debit',
-        amountUsed: advanceUsed,
-        paymentMode: pass.paymentMode,
-        description: `Used advance balance for pass ${pass.token}`,
-        byName: req.user!.name,
-        byUsername: req.user!.username,
-      })
-    } catch (err) {
-      fail(400, err instanceof Error ? err.message : 'Insufficient advance balance')
-    }
-  }
-
-  if (advanceSaved > 0) {
-    applyKhataTransaction({
-      phone: pass.phone,
-      customerName: pass.name,
-      vehicle: pass.vehicle,
-      passId: pass.id,
-      passToken: pass.token,
-      type: 'credit',
-      amountAdded: advanceSaved,
-      paymentMode: 'cash',
-      description: `Saved cash change as advance for pass ${pass.token}`,
-      byName: req.user!.name,
-      byUsername: req.user!.username,
-    })
-  }
-
   upsertPass(pass)
   res.status(201).json({ pass })
 })
@@ -107,8 +63,8 @@ router.patch('/:id', requirePermission('managePasses'), (req, res) => {
   const dupVehicle = findActivePassByVehicle(pass.vehicle, existing.id)
   if (dupVehicle) fail(409, `An active pass already exists for vehicle ${pass.vehicle} (Pass: ${dupVehicle.token})`)
 
-  pass.collectedBy = existing.collectedBy ?? req.user!.name
-  pass.collectedByUsername = existing.collectedByUsername ?? req.user!.username
+  pass.collectedBy = req.user!.name
+  pass.collectedByUsername = req.user!.username
   upsertPass(pass)
   res.json({ pass })
 })

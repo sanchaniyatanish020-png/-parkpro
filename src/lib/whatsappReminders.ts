@@ -1,4 +1,5 @@
 import type { Pass, ReminderWindowType } from '@/types'
+import { dictionaries } from '@/lib/i18n'
 import { formatDate } from '@/lib/utils'
 
 export interface WhatsappCustomerItem {
@@ -52,61 +53,23 @@ export function buildWhatsappTemplate(
   pass: Pass,
   windowType: ReminderWindowType,
   _siteName: string,
-  lang: 'en' | 'hi' | 'gu' = 'en',
+  _lang: 'en' | 'hi' | 'gu' = 'gu',
 ): string {
-  const customerName = pass.name?.trim() || 'Valued Customer'
-  const expiryDate = formatDate(pass.endDate, lang)
+  const gu = 'gu' as const
+  const customerName = pass.name?.trim() || dictionaries[gu]['whatsapp.valuedCustomer']
+  const expiryDate = formatDate(pass.endDate, gu)
+  const key =
+    windowType === '3_days'
+      ? 'whatsapp.template3Days'
+      : windowType === '1_day'
+        ? 'whatsapp.template1Day'
+        : windowType === 'today'
+          ? 'whatsapp.templateToday'
+          : 'whatsapp.templateExpired'
 
-  if (windowType === '3_days') {
-    return [
-      `નમસ્તે [${customerName}] !`,
-      ``,
-      `તમારો પાર્કિંગ પાસ ૩ દિવસમાં સમાપ્ત થવાનો છે.`,
-      `* સમાપ્તિ તારીખ: ${expiryDate}`,
-      ``,
-      `કોઈપણ અડચણ વિના પાર્કિંગ સુવિધાનો ઉપયોગ ચાલુ રાખવા માટે કૃપા કરીને તમારો પાર્કિંગ પાસ રિન્યુ કરાવો.`,
-      ``,
-      `આભાર!`,
-    ].join('\n')
-  }
-
-  if (windowType === '1_day') {
-    return [
-      `નમસ્તે [${customerName}] !`,
-      ``,
-      `તમારો પાર્કિંગ પાસ આવતીકાલે સમાપ્ત થવાનો છે.`,
-      `* સમાપ્તિ તારીખ: ${expiryDate}`,
-      ``,
-      `કોઈપણ અડચણ વિના પાર્કિંગ સુવિધાનો ઉપયોગ ચાલુ રાખવા માટે કૃપા કરીને તમારો પાર્કિંગ પાસ રિન્યુ કરાવો.`,
-      ``,
-      `આભાર!`,
-    ].join('\n')
-  }
-
-  if (windowType === 'today') {
-    return [
-      `નમસ્તે [${customerName}] !`,
-      ``,
-      `તમારો પાર્કિંગ પાસ આજે સમાપ્ત થઈ રહ્યો છે.`,
-      `* સમાપ્તિ તારીખ: ${expiryDate} (આજે)`,
-      ``,
-      `કોઈપણ અડચણ વિના પાર્કિંગ સુવિધાનો ઉપયોગ ચાલુ રાખવા માટે કૃપા કરીને તમારો પાર્કિંગ પાસ રિન્યુ કરાવો.`,
-      ``,
-      `આભાર!`,
-    ].join('\n')
-  }
-
-  // Pass already expired
-  return [
-    `નમસ્તે [${customerName}] !`,
-    ``,
-    `તમારો પાર્કિંગ પાસ સમાપ્ત થઈ ગયો છે.`,
-    `* સમાપ્તિ તારીખ: ${expiryDate}`,
-    ``,
-    `કોઈપણ અડચણ વિના પાર્કિંગ સુવિધાનો ઉપયોગ ચાલુ રાખવા માટે કૃપા કરીને તમારો પાર્કિંગ પાસ રિન્યુ કરાવો.`,
-    ``,
-    `આભાર!`,
-  ].join('\n')
+  return dictionaries[gu][key]
+    .replace('{name}', customerName)
+    .replace('{date}', expiryDate)
 }
 
 export function buildWhatsappClickToChatUrl(phone: string, text: string): string | null {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { CalendarOff, Plus, Trash2 } from 'lucide-react'
-import { Badge, Button, SelectInput } from '@/components/ui'
+import { Badge, Button } from '@/components/ui'
 import { api, ApiError, type EmployeeLeave } from '@/lib/api'
 import { useSettings } from '@/state/SettingsContext'
 import { useToast } from '@/state/ToastContext'
@@ -16,6 +16,7 @@ export function StaffLeaveSection() {
 
   const [leaves, setLeaves] = useState<EmployeeLeave[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [leaveDate, setLeaveDate] = useState(todayDateKey)
   const [leaveType, setLeaveType] = useState<'full' | 'half'>('full')
   const [reason, setReason] = useState('')
@@ -23,15 +24,16 @@ export function StaffLeaveSection() {
 
   const load = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const res = await api.listMyLeaves()
       setLeaves(res.leaves)
-    } catch {
-      /* silent when offline */
+    } catch (error) {
+      setLoadError(error instanceof ApiError ? error.message : t('toast.error'))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void load()
@@ -90,39 +92,59 @@ export function StaffLeaveSection() {
         <Badge tone="neutral">{leaves.length}</Badge>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-3 grid gap-2.5 sm:grid-cols-[160px_150px_1fr_auto]">
-        <input
-          type="date"
-          value={leaveDate}
-          onChange={(e) => setLeaveDate(e.target.value)}
-          required
-          className="h-10 rounded-xl border border-navy-200 bg-white px-3 text-sm text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
-        />
-        <SelectInput
-          label=""
-          value={leaveType}
-          onChange={(e) => setLeaveType(e.target.value === 'half' ? 'half' : 'full')}
-          className="h-10 py-1.5 text-sm"
-        >
-          <option value="full">{t('emp.fullDay')}</option>
-          <option value="half">{t('emp.halfDay')}</option>
-        </SelectInput>
-        <input
-          type="text"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          placeholder={t('emp.reason')}
-          className="h-10 rounded-xl border border-navy-200 bg-white px-3 text-sm text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
-        />
-        <Button type="submit" variant="primary" icon={Plus} disabled={submitting} className="min-h-[40px] px-4 text-sm">
-          {submitting ? t('common.loading') : t('emp.requestLeave')}
-        </Button>
+      <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <input
+            type="date"
+            value={leaveDate}
+            onChange={(e) => setLeaveDate(e.target.value)}
+            aria-label={t('emp.leaveDate')}
+            required
+            className="h-11 w-full min-w-0 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+          />
+          <select
+            value={leaveType}
+            onChange={(e) => setLeaveType(e.target.value === 'half' ? 'half' : 'full')}
+            aria-label={t('emp.leaveType')}
+            className="h-11 w-full min-w-0 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+          >
+            <option value="full">{t('emp.fullDay')}</option>
+            <option value="half">{t('emp.halfDay')}</option>
+          </select>
+        </div>
+        <div className="flex flex-col gap-2.5 sm:flex-row">
+          <input
+            type="text"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t('emp.reason')}
+            aria-label={t('emp.reason')}
+            className="h-11 min-w-0 flex-1 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+          />
+          <Button type="submit" variant="primary" icon={Plus} disabled={submitting} className="h-11 shrink-0 whitespace-nowrap px-4 text-sm">
+            {submitting ? t('common.loading') : t('emp.requestLeave')}
+          </Button>
+        </div>
       </form>
 
+      {loadError && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-3 dark:border-rose-500/30 dark:bg-rose-500/10">
+          <div>
+            <p className="text-sm font-medium text-rose-800 dark:text-rose-200">{loadError}</p>
+            {leaves.length > 0 && (
+              <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300">{t('emp.staleLeaves')}</p>
+            )}
+          </div>
+          <Button variant="ghost" onClick={() => void load()} className="min-h-[44px] px-3 text-xs">
+            {t('action.retry')}
+          </Button>
+        </div>
+      )}
+
       {loading ? (
-        <p className="py-4 text-center text-xs text-navy-400 dark:text-navy-300">{t('common.loading')}</p>
-      ) : leaves.length === 0 ? (
-        <p className="py-4 text-center text-xs text-navy-400 dark:text-navy-300">{t('emp.noLeaves')}</p>
+        <p className="py-4 text-center text-xs text-navy-500 dark:text-navy-300">{t('common.loading')}</p>
+      ) : loadError && leaves.length === 0 ? null : leaves.length === 0 ? (
+        <p className="py-4 text-center text-xs text-navy-500 dark:text-navy-300">{t('emp.noLeaves')}</p>
       ) : (
         <ul className="mt-3 divide-y divide-navy-100 rounded-xl border border-navy-100 dark:divide-white/10 dark:border-white/10">
           {leaves.map((lv) => (
@@ -155,8 +177,8 @@ export function StaffLeaveSection() {
                 <button
                   type="button"
                   onClick={() => void handleCancel(lv.id)}
-                  className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
-                  aria-label={t('common.delete')}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                  aria-label={`${t('action.cancel')} ${lv.leaveDate}`}
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </button>

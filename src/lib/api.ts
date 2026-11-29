@@ -26,6 +26,8 @@ export interface ApiUser {
 export interface EmployeeMonthSummary {
   totalMinutes: number
   totalHours: number
+  hourlyRate?: number
+  standardHours?: number
   calculatedSalary: number
   leaveDeduction: number
   totalLeaves: number
@@ -128,39 +130,7 @@ export interface ScanResponse {
   event: ScanEvent
   pass?: Pass
   daysLeft?: number
-}
-
-export interface CustomerBalance {
-  phone: string
-  name: string
-  vehicle?: string
-  balance: number
-  updatedAt: string
-}
-
-export interface KhataTransaction {
-  id: string
-  phone: string
-  customerName: string
-  vehicle?: string
-  passId?: string
-  passToken?: string
-  type: 'credit' | 'debit' | 'adjustment'
-  prevBalance: number
-  amountAdded: number
-  amountUsed: number
-  newBalance: number
-  paymentMode?: string
-  description: string
-  byName?: string
-  byUsername?: string
-  at: string
-}
-
-export interface KhataSummary {
-  balances: CustomerBalance[]
-  totalOutstanding: number
-  transactions: KhataTransaction[]
+  notFound?: boolean
 }
 
 export interface LoginSecurityEvent {
@@ -241,10 +211,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let response: Response
+  const controller = new AbortController()
+  const timeout = globalThis.setTimeout(() => controller.abort(), 20_000)
   try {
-    response = await fetch(`${API_BASE}${path}`, { ...init, headers })
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers, signal: controller.signal })
   } catch {
+    if (controller.signal.aborted) {
+      throw new ApiError(0, 'The server took too long to respond. Please retry.')
+    }
     throw new ApiError(0, 'Cannot reach the server. Check your connection.')
+  } finally {
+    globalThis.clearTimeout(timeout)
   }
 
   if (response.status === 401 && token) {
@@ -281,24 +258,6 @@ export const api = {
 
   loginSecurity: () => request<LoginSecuritySummary>('/auth/security'),
 
-  khataList: () => request<KhataSummary>('/khata'),
-  khataByPhone: (phone: string) =>
-    request<{ balance: CustomerBalance | null; transactions: KhataTransaction[] }>(
-      `/khata/${encodeURIComponent(phone)}`,
-    ),
-  khataAdjust: (body: {
-    phone: string
-    customerName: string
-    vehicle?: string
-    mode: 'credit' | 'debit'
-    amount: number
-    reason: string
-  }) =>
-    request<{ balance: CustomerBalance; transaction: KhataTransaction }>('/khata/adjust', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-
   demoLogin: (role: Role) =>
     request<AuthResponse>('/auth/demo', {
       method: 'POST',
@@ -308,6 +267,12 @@ export const api = {
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
 
   me: () => request<{ user: ApiUser }>('/auth/me'),
+
+  unlock: (password: string) =>
+    request<{ ok: true }>('/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
 
   eventTicket: () => request<{ ticket: string; expiresIn: number }>('/events/ticket', { method: 'POST' }),
 
@@ -330,8 +295,8 @@ export const api = {
 
   deletePass: (id: string) => request<{ ok: true }>(`/passes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  scan: (text: string, source: 'camera' | 'manual') =>
-    request<ScanResponse>('/scans/scan', { method: 'POST', body: JSON.stringify({ text, source }) }),
+  scan: (text: string, source: 'camera' | 'manual', eventId?: string) =>
+    request<ScanResponse>('/scans/scan', { method: 'POST', body: JSON.stringify({ text, source, eventId }) }),
 
   createWalkIn: (walkIn: WalkIn) =>
     request<{ walkin: WalkIn }>('/walkins', { method: 'POST', body: JSON.stringify(walkIn) }),
@@ -444,7 +409,7 @@ export const api = {
     ),
 
   sync: (payload: { scans: ScanEvent[]; walkins: WalkIn[] }) =>
-    request<{ scans: number; walkins: number; at: string }>('/sync', {
+    request<{ scans: number; walkins: number; at: string; reconciledScans?: ScanEvent[] }>('/sync', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

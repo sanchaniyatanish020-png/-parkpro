@@ -38,6 +38,8 @@ type ScanSource = 'camera' | 'manual'
 
 interface DataContextValue {
   ready: boolean
+  bootError: boolean
+  retryBoot: () => Promise<void>
   passes: Pass[]
   scans: ScanEvent[]
   walkins: WalkIn[]
@@ -51,9 +53,9 @@ interface DataContextValue {
   syncing: boolean
   lastSync: string | null
   findPass: (query: string) => Pass | undefined
-  scan: (text: string, source: ScanSource) => Promise<ScanFeedback>
+  scan: (text: string, source: ScanSource, eventId?: string) => Promise<ScanFeedback>
   createPass: (input: NewPassInput) => Promise<Pass>
-  renewPass: (pass: Pass, plan: PlanId, payment: PayMode) => Promise<Pass>
+  renewPass: (pass: Pass, plan: PlanId, payment: PayMode, options?: { transactionId?: string }) => Promise<Pass>
   deletePass: (id: string) => Promise<void>
   addWalkIn: (input: NewWalkInInput) => Promise<WalkIn>
   updateSite: (patch: {
@@ -78,7 +80,7 @@ interface DataContextValue {
   ) => Promise<void>
   runReminders: () => Promise<ReminderRunResult>
   syncNow: (manual?: boolean) => Promise<void>
-  refresh: () => Promise<void>
+  refresh: () => Promise<boolean>
   reset: () => Promise<void>
   clearLogs: () => Promise<void>
 }
@@ -100,6 +102,19 @@ function mergePending<T extends { id: string; synced: boolean }>(cached: T[], re
 function mergeLogs(cached: AuditLog[], remote: AuditLog[]): AuditLog[] {
   const remoteIds = new Set(remote.map((log) => log.id))
   return [...cached.filter((log) => !remoteIds.has(log.id)), ...remote]
+}
+
+function preferPass(a: Pass, b: Pass, now: Date): Pass {
+  const aActive = passStatus(a, now) !== 'expired'
+  const bActive = passStatus(b, now) !== 'expired'
+  if (aActive !== bActive) return aActive ? a : b
+  const aExpiry = new Date(a.endDate).getTime()
+  const bExpiry = new Date(b.endDate).getTime()
+  if (aExpiry !== bExpiry) return aExpiry > bExpiry ? a : b
+  const aCreated = new Date(a.createdAt).getTime()
+  const bCreated = new Date(b.createdAt).getTime()
+  if (aCreated !== bCreated) return aCreated > bCreated ? a : b
+  return a.id < b.id ? a : b
 }
 
 function tokenFromPayload(text: string): string {
@@ -140,6 +155,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [reminders, setReminders] = useState<ReminderRecord[]>([])
   const [ready, setReady] = useState(false)
+  const [bootError, setBootError] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [lastSync, setLastSync] = useState<string | null>(() => localStorage.getItem(LAST_SYNC_KEY))
   const [browserOnline, setBrowserOnline] = useState(() =>
@@ -149,12 +165,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const online = browserOnline && !settings.simulateOffline
   const onlineRef = useRef(online)
   onlineRef.current = online
+  const passesRef = useRef(passes)
+  passesRef.current = passes
   const scansRef = useRef(scans)
   scansRef.current = scans
   const walkinsRef = useRef(walkins)
   walkinsRef.current = walkins
   const logsRef = useRef(logs)
   logsRef.current = logs
+  const inFlightScansRef = useRef(new Map<string, Promise<ScanFeedback>>())
 
   const pendingCount = useMemo(
     () => scans.filter((s) => !s.synced).length + walkins.filter((w) => !w.synced).length,
@@ -170,6 +189,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const nextWalkins = sortByAtDesc(mergePending(walkinsRef.current, payload.walkins))
     const nextLogs = sortByAtDesc(mergeLogs(logsRef.current, payload.logs))
 
+    passesRef.current = payload.passes
+    scansRef.current = nextScans
+    walkinsRef.current = nextWalkins
+    logsRef.current = nextLogs
     setPasses(payload.passes)
     setScans(nextScans)
     setWalkins(nextWalkins)
@@ -195,12 +218,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       window.dispatchEvent(new CustomEvent('parkpro:user', { detail: payload.user }))
     }
     setLastSync(payload.at)
-    localStorage.setItem(LAST_SYNC_KEY, payload.at)
+    setReady(true)
+    setBootError(false)
+    try {
+      localStorage.setItem(LAST_SYNC_KEY, payload.at)
+    } catch {
+      /* the in-memory timestamp still works when storage is blocked */
+    }
 
-    void db.replacePasses(payload.passes)
-    void db.replaceScans(nextScans)
-    void db.replaceWalkIns(nextWalkins)
-    void db.replaceLogs(nextLogs)
+    void Promise.all([
+      db.replacePasses(payload.passes),
+      db.replaceScans(nextScans),
+      db.replaceWalkIns(nextWalkins),
+      db.replaceLogs(nextLogs),
+    ]).catch(() => undefined)
   }, [update])
 
   const addLog = useCallback(async (entry: Omit<AuditLog, 'id' | 'at'> & { at?: string }) => {
@@ -223,28 +254,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const raw = query.trim()
       if (!raw) return undefined
       const token = tokenFromPayload(raw)
+      const tokenMatch = passes.find((p) => p.token.toUpperCase() === token)
+      if (tokenMatch) return tokenMatch
       const plate = normalizePlate(raw)
-      const digits = raw.replace(/\D/g, '')
-      return (
-        passes.find((p) => p.token.toUpperCase() === token) ??
-        passes.find((p) => p.vehicle === plate) ??
-        (digits.length >= 10 ? passes.find((p) => p.phone === digits.slice(-10)) : undefined)
-      )
+      const digits = raw.replace(/\D/g, '').slice(-10)
+      const now = new Date()
+      let match: Pass | undefined
+      for (const pass of passes) {
+        if (pass.vehicle !== plate && (digits.length < 10 || pass.phone !== digits)) continue
+        match = match ? preferPass(match, pass, now) : pass
+      }
+      return match
     },
     [passes],
   )
 
+  const recordLocalScan = useCallback((event: ScanEvent) => {
+    const next = scansRef.current.some((item) => item.id === event.id)
+      ? scansRef.current
+      : sortByAtDesc([event, ...scansRef.current])
+    scansRef.current = next
+    setScans(next)
+    void db.putScan(event).catch(() => undefined)
+  }, [])
+
   /** Same rules the API applies — used when the gate device has no connection. */
   const scanLocally = useCallback(
-    (text: string, source: ScanSource): ScanFeedback => {
-      const now = new Date()
-      const at = now.toISOString()
+    (text: string, source: ScanSource, eventId = uid('s_'), at = new Date().toISOString()): ScanFeedback => {
       const pass = findPass(text)
-      const synced = onlineRef.current
+      const synced = false
 
       if (!pass) {
         const event: ScanEvent = {
-          id: uid('s_'),
+          id: eventId,
           token: text.slice(0, 48),
           direction: 'DENIED',
           outcome: 'unknown',
@@ -252,20 +294,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
           source,
           synced,
         }
-        setScans((prev) => [event, ...prev])
-        void db.putScan(event)
-        void addLog({ kind: 'scan', message: `Unknown pass scanned${synced ? '' : ' offline'}`, level: 'warn', at })
-        return { outcome: 'unknown', direction: 'DENIED', at, message: text, eventId: event.id }
+        recordLocalScan(event)
+        return { outcome: 'unknown', direction: 'DENIED', at, message: text, eventId, kind: 'not_found', pendingSync: true }
       }
 
+      const now = new Date(at)
       const status = passStatus(pass, now)
-      const lastReal = scansRef.current.find((s) => s.passId === pass.id && s.direction !== 'DENIED')
+      const history = [...scansRef.current]
+        .filter((s) => s.passId === pass.id && s.direction !== 'DENIED' && Date.parse(s.at) <= Date.parse(at))
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+      const lastReal = history[history.length - 1]
       const nextDirection: Direction = lastReal?.direction === 'IN' ? 'OUT' : 'IN'
       const outcome: ScanOutcome = status === 'expired' ? 'expired' : status === 'expiring' ? 'expiring' : 'success'
       const direction: Direction = status === 'expired' ? 'DENIED' : nextDirection
 
       const event: ScanEvent = {
-        id: uid('s_'),
+        id: eventId,
         passId: pass.id,
         token: pass.token,
         name: pass.name,
@@ -278,68 +322,98 @@ export function DataProvider({ children }: { children: ReactNode }) {
         source,
         synced,
       }
-      setScans((prev) => [event, ...prev])
-      void db.putScan(event)
-
-      const label = direction === 'IN' ? 'Entry' : direction === 'OUT' ? 'Exit' : 'Denied'
-      void addLog({
-        kind: 'scan',
-        message: `${label} · ${pass.name} · ${pass.vehicle}${status === 'expiring' ? ' · expiring' : ''}${
-          status === 'expired' ? ' · pass expired' : ''
-        }`,
-        level: direction === 'DENIED' ? 'error' : status === 'expiring' ? 'warn' : 'success',
-        at,
-        meta: { passId: pass.id, direction },
-      })
-
-      return { outcome, direction, pass, daysLeft: daysLeft(pass.endDate, now), at, eventId: event.id }
+      recordLocalScan(event)
+      return { outcome, direction, pass, daysLeft: daysLeft(pass.endDate, now), at, eventId, pendingSync: true }
     },
-    [findPass, addLog],
+    [findPass, recordLocalScan],
   )
 
   const scan = useCallback(
-    async (text: string, source: ScanSource): Promise<ScanFeedback> => {
-      if (onlineRef.current) {
-        try {
-          const response = await api.scan(text, source)
-          setScans((prev) => [response.event, ...prev])
-          void db.putScan(response.event)
-          if (response.pass) {
-            const updatedPass = response.pass
-            setPasses((prev) => prev.map((p) => (p.id === updatedPass.id ? updatedPass : p)))
-          }
-          const label = response.direction === 'IN' ? 'Entry' : response.direction === 'OUT' ? 'Exit' : 'Denied'
-          await addLog({
-            kind: 'scan',
-            message: response.pass
-              ? `${label} · ${response.pass.name} · ${response.pass.vehicle}${
-                  response.outcome === 'expiring' ? ' · expiring' : ''
-                }${response.outcome === 'expired' ? ' · pass expired' : ''}`
-              : 'Unknown pass scanned',
-            level:
-              response.direction === 'DENIED' ? 'error' : response.outcome === 'expiring' ? 'warn' : 'success',
-            meta: { passId: response.pass?.id, direction: response.direction },
-          })
-          return {
-            outcome: response.outcome,
-            direction: response.direction,
-            pass: response.pass,
-            daysLeft: response.daysLeft,
-            at: response.at,
-            message: response.message,
-            eventId: response.event.id,
-          }
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 0) {
-            toast({ message: error instanceof Error ? error.message : 'Scan failed', tone: 'error' })
-            return { outcome: 'unknown', direction: 'DENIED', at: new Date().toISOString() }
-          }
-          // Network dropped mid-scan — fall through to the offline decision.
+    async (text: string, source: ScanSource, suppliedEventId?: string): Promise<ScanFeedback> => {
+      const eventId = suppliedEventId ?? uid('s_')
+      const existing = scansRef.current.find((event) => event.id === eventId)
+      if (existing) {
+        const pass = existing.passId ? passesRef.current.find((item) => item.id === existing.passId) : undefined
+        const expired = existing.outcome === 'expired' || (pass ? passStatus(pass) === 'expired' : false)
+        return {
+          outcome: expired ? 'expired' : existing.outcome,
+          direction: expired ? 'DENIED' : existing.direction,
+          pass,
+          daysLeft: pass ? daysLeft(pass.endDate) : undefined,
+          at: existing.at,
+          message: existing.token,
+          eventId: existing.id,
+          kind: existing.outcome === 'unknown' ? 'not_found' : 'scan',
+          pendingSync: !existing.synced,
         }
       }
-      return scanLocally(text, source)
+
+      const active = inFlightScansRef.current.get(eventId)
+      if (active) return active
+
+      const task = (async (): Promise<ScanFeedback> => {
+        const pendingScans = scansRef.current.filter((scan) => !scan.synced)
+        if (pendingScans.length > 0) {
+          const latestPendingAt = Math.max(...pendingScans.map((scan) => Date.parse(scan.at)))
+          const at = new Date(Math.max(Date.now(), latestPendingAt + 1)).toISOString()
+          return scanLocally(text, source, eventId, at)
+        }
+
+        if (onlineRef.current) {
+          try {
+            const response = await api.scan(text, source, eventId)
+            const nextScans = sortByAtDesc([
+              response.event,
+              ...scansRef.current.filter((event) => event.id !== response.event.id),
+            ])
+            scansRef.current = nextScans
+            setScans(nextScans)
+            void db.putScan(response.event).catch(() => undefined)
+            if (response.pass) {
+              const updatedPass = response.pass
+              const nextPasses = passesRef.current.map((p) => (p.id === updatedPass.id ? updatedPass : p))
+              passesRef.current = nextPasses
+              setPasses(nextPasses)
+            }
+            const label = response.direction === 'IN' ? 'Entry' : response.direction === 'OUT' ? 'Exit' : 'Denied'
+            await addLog({
+              kind: 'scan',
+              message: response.pass
+                ? `${label} · ${response.pass.name} · ${response.pass.vehicle}${
+                    response.outcome === 'expiring' ? ' · expiring' : ''
+                  }${response.outcome === 'expired' ? ' · pass expired' : ''}`
+                : 'Unknown pass scanned',
+              level:
+                response.direction === 'DENIED' ? 'error' : response.outcome === 'expiring' ? 'warn' : 'success',
+              meta: { passId: response.pass?.id, direction: response.direction },
+            })
+            return {
+              outcome: response.outcome,
+              direction: response.direction,
+              pass: response.pass,
+              daysLeft: response.daysLeft,
+              at: response.at,
+              message: response.message,
+              eventId: response.event.id,
+              kind: response.notFound ? 'not_found' : 'scan',
+            }
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.status !== 0) {
+              throw error instanceof Error ? error : new Error('Scan failed')
+            }
+          }
+        }
+        return scanLocally(text, source, eventId)
+      })()
+
+      inFlightScansRef.current.set(eventId, task)
+      try {
+        return await task
+      } finally {
+        if (inFlightScansRef.current.get(eventId) === task) inFlightScansRef.current.delete(eventId)
+      }
     },
-    [addLog, scanLocally, toast],
+    [addLog, scanLocally],
   )
 
   const createPass = useCallback(
@@ -368,11 +442,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       }
-      const response = await api.createPass({
-        ...pass,
-        advanceUsed: input.advanceUsed,
-        advanceSaved: input.advanceSaved,
-      } as Pass)
+      const response = await api.createPass(pass)
       const savedPass = response.pass ?? pass
       setPasses((prev) => [savedPass, ...prev])
       void db.putPass(savedPass)
@@ -388,7 +458,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   )
 
   const renewPass = useCallback(
-    async (pass: Pass, plan: PlanId, payment: PayMode): Promise<Pass> => {
+    async (
+      pass: Pass,
+      plan: PlanId,
+      payment: PayMode,
+      options?: { transactionId?: string },
+    ): Promise<Pass> => {
       const now = new Date()
       const vehicleRate =
         pass.vehicleType === 'suv'
@@ -405,6 +480,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         endDate: end.toISOString(),
         amount: pass.amount + price,
         paymentMode: payment,
+        transactionId: options?.transactionId ?? pass.transactionId,
         updatedAt: now.toISOString(),
       }
       const result = await api.updatePass(updated)
@@ -482,9 +558,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [addLog, collectorName, collectorUsername],
   )
 
+  const syncingRef = useRef(false)
+
   const syncNow = useCallback(
     async (manual = true) => {
-      if (!onlineRef.current || syncing) {
+      if (!onlineRef.current || syncingRef.current) {
         if (manual && !onlineRef.current) toast({ message: t('common.offlineBanner'), tone: 'warning' })
         return
       }
@@ -497,19 +575,61 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return
       }
 
+      syncingRef.current = true
       setSyncing(true)
       try {
-        const result = await api.sync({ scans: pendingScans, walkins: pendingWalkins })
+        const scanChunks = Array.from({ length: Math.ceil(pendingScans.length / 500) }, (_, index) =>
+          pendingScans.slice(index * 500, (index + 1) * 500),
+        )
+        const walkinChunks = Array.from({ length: Math.ceil(pendingWalkins.length / 500) }, (_, index) =>
+          pendingWalkins.slice(index * 500, (index + 1) * 500),
+        )
+        const canonicalScans = new Map<string, ScanEvent>()
+        let syncedAt = new Date().toISOString()
+        const batchCount = Math.max(scanChunks.length, walkinChunks.length)
+        for (let index = 0; index < batchCount; index += 1) {
+          const scans = scanChunks[index] ?? []
+          const walkins = walkinChunks[index] ?? []
+          const result = await api.sync({ scans, walkins })
+          if (result.scans !== scans.length || result.walkins !== walkins.length) {
+            throw new Error(t('toast.syncIncomplete'))
+          }
+          const returnedIds = new Set(result.reconciledScans?.map((scan) => scan.id) ?? [])
+          if (scans.some((scan) => !returnedIds.has(scan.id))) {
+            throw new Error(t('toast.syncIncomplete'))
+          }
+          result.reconciledScans?.forEach((scan) => canonicalScans.set(scan.id, scan))
+          syncedAt = result.at
+        }
+
         const scanIds = new Set(pendingScans.map((s) => s.id))
         const walkinIds = new Set(pendingWalkins.map((w) => w.id))
-        setScans((prev) => prev.map((s) => (scanIds.has(s.id) ? { ...s, synced: true } : s)))
-        setWalkins((prev) => prev.map((w) => (walkinIds.has(w.id) ? { ...w, synced: true } : w)))
+        const submittedScans = pendingScans.map((scan) => canonicalScans.get(scan.id) ?? { ...scan, synced: true })
+        const nextScans = sortByAtDesc(
+          scansRef.current.map((s) => (scanIds.has(s.id) ? canonicalScans.get(s.id) ?? { ...s, synced: true } : s)),
+        )
+        const nextWalkins = sortByAtDesc(
+          walkinsRef.current.map((w) => (walkinIds.has(w.id) ? { ...w, synced: true } : w)),
+        )
+        scansRef.current = nextScans
+        walkinsRef.current = nextWalkins
+        setScans(nextScans)
+        setWalkins(nextWalkins)
         void Promise.all([
-          ...pendingScans.map((s) => db.putScan({ ...s, synced: true })),
-          ...pendingWalkins.map((w) => db.putWalkIn({ ...w, synced: true })),
-        ])
-        setLastSync(result.at)
-        localStorage.setItem(LAST_SYNC_KEY, result.at)
+          ...submittedScans.map((scan) => db.putScan(scan)),
+          ...pendingWalkins.map((walkin) => db.putWalkIn({ ...walkin, synced: true })),
+        ]).catch(() => undefined)
+        setLastSync(syncedAt)
+        try {
+          localStorage.setItem(LAST_SYNC_KEY, syncedAt)
+        } catch {
+          /* the in-memory timestamp still works when storage is blocked */
+        }
+        try {
+          await hydrate()
+        } catch {
+          /* canonical submissions are applied; the next pull refreshes related history */
+        }
         await addLog({
           kind: 'sync',
           message: `${total} records uploaded to the server`,
@@ -520,19 +640,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         toast({ message: error instanceof Error ? error.message : t('toast.error'), tone: 'error' })
       } finally {
+        syncingRef.current = false
         setSyncing(false)
       }
     },
-    [syncing, toast, t, addLog],
+    [toast, t, addLog],
   )
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     try {
       await hydrate()
+      return true
     } catch {
       toast({ message: t('common.offlineBanner'), tone: 'warning' })
+      return false
     }
   }, [hydrate, toast, t])
+
+  const retryBoot = useCallback(async () => {
+    const loaded = await refresh()
+    setBootError(!loaded)
+  }, [refresh])
 
   // Background pull: failures are silent because cached data is still shown.
   const pulling = useRef(false)
@@ -585,6 +713,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       name?: string
       capacity?: number
       monthlyRate?: number
+      rateCar?: number
+      rateSuv?: number
+      rateBike?: number
+      rateEv?: number
       upiId?: string
       upiName?: string
       remindersEnabled?: boolean
@@ -598,6 +730,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           siteName: site.name,
           capacity: site.capacity,
           monthlyRate: site.monthlyRate,
+          rateCar: site.rateCar ?? 1800,
+          rateSuv: site.rateSuv ?? 1800,
+          rateBike: site.rateBike ?? 1200,
+          rateEv: site.rateEv ?? 1800,
           upiId: site.upiId ?? '',
           upiName: site.upiName ?? '',
           remindersEnabled: site.remindersEnabled ?? false,
@@ -625,28 +761,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
       options?: { channel?: ReminderRecord['channel']; status?: ReminderRecord['status']; reminderType?: string },
     ) => {
       const pass = passes.find((item) => item.id === passId)
-      if (!pass) return
-      try {
-        const { reminder } = await api.markReminder(passId, {
-          message,
-          channel: options?.channel ?? 'manual',
-          status: options?.status ?? 'sent',
-          reminderType: options?.reminderType ?? 'expiring',
-        })
-        setReminders((prev) => [
-          reminder,
-          ...prev.filter(
-            (item) =>
-              !(
-                item.passId === reminder.passId &&
-                item.endDate === reminder.endDate &&
-                (item.reminderType ?? 'expiring') === (reminder.reminderType ?? 'expiring')
-              ),
-          ),
-        ])
-      } catch {
-        /* tracking is best-effort */
-      }
+      if (!pass) throw new Error('Pass not found')
+      const { reminder } = await api.markReminder(passId, {
+        message,
+        channel: options?.channel ?? 'manual',
+        status: options?.status ?? 'sent',
+        reminderType: options?.reminderType ?? 'expiring',
+      })
+      setReminders((prev) => [
+        reminder,
+        ...prev.filter(
+          (item) =>
+            !(
+              item.passId === reminder.passId &&
+              item.endDate === reminder.endDate &&
+              (item.reminderType ?? 'expiring') === (reminder.reminderType ?? 'expiring')
+            ),
+        ),
+      ])
     },
     [passes],
   )
@@ -677,29 +809,48 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (bootedRef.current) return
     bootedRef.current = true
     void (async () => {
+      let cachedPasses: Pass[] = []
+      let cachedScans: ScanEvent[] = []
+      let cachedWalkins: WalkIn[] = []
+      let cachedLogs: AuditLog[] = []
+      let cacheAvailable = false
       try {
-        const [cachedPasses, cachedScans, cachedWalkins, cachedLogs] = await Promise.all([
+        const cached = await Promise.all([
           db.getPasses(),
           db.getScans(),
           db.getWalkIns(),
           db.getLogs(),
         ])
-        setPasses(cachedPasses)
-        setScans(sortByAtDesc(cachedScans))
-        setWalkins(sortByAtDesc(cachedWalkins))
-        setLogs(sortByAtDesc(cachedLogs))
+        cachedPasses = cached[0]
+        cachedScans = cached[1]
+        cachedWalkins = cached[2]
+        cachedLogs = cached[3]
+        cacheAvailable = true
       } catch {
-        /* cache unavailable — the server copy will fill in */
+        /* cache unavailable — the server copy must load before scanning is enabled */
       }
-      setReady(true)
-      if (typeof navigator === 'undefined' || navigator.onLine) {
+      passesRef.current = cachedPasses
+      scansRef.current = sortByAtDesc(cachedScans)
+      walkinsRef.current = sortByAtDesc(cachedWalkins)
+      logsRef.current = sortByAtDesc(cachedLogs)
+
+      let hydrated = false
+      if (onlineRef.current && hasToken()) {
         try {
-          if (hasToken()) {
-            await hydrate()
-          }
+          await hydrate()
+          hydrated = true
         } catch {
           /* offline start — cached data is displayed */
         }
+      }
+      if (!hydrated && cacheAvailable) {
+        setPasses(cachedPasses)
+        setScans(scansRef.current)
+        setWalkins(walkinsRef.current)
+        setLogs(logsRef.current)
+        setReady(true)
+      } else if (!hydrated) {
+        setBootError(true)
       }
     })()
   }, [hydrate])
@@ -716,11 +867,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       toast({ message: t('toast.online'), tone: 'info' })
       void (async () => {
         try {
+          if (pendingRef.current === 0) await hydrate()
+          await syncNow(false)
           await hydrate()
         } catch {
-          /* ignore */
+          /* queue remains cached and will retry later */
         }
-        if (pendingRef.current > 0) await syncNow(false)
       })()
     }
   }, [online, toast, t, syncNow, hydrate])
@@ -803,6 +955,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const value = useMemo<DataContextValue>(
     () => ({
       ready,
+      bootError,
+      retryBoot,
       passes,
       scans,
       walkins,
@@ -830,7 +984,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       clearLogs,
     }),
     [
-      ready, passes, scans, walkins, logs, reminders, parked, expiring, finalStats, pendingCount, online, syncing, lastSync,
+      ready, bootError, retryBoot, passes, scans, walkins, logs, reminders, parked, expiring, finalStats, pendingCount, online, syncing, lastSync,
       findPass, scan, createPass, renewPass, deletePass, addWalkIn, updateSite, markReminder, runReminders, syncNow,
       refresh, reset, clearLogs,
     ],

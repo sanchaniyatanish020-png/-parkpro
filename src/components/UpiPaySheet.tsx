@@ -133,7 +133,7 @@ export function UpiPaySheet({ open, amount, note, confirmLabel, busy, onClose, o
                 <button
                   type="button"
                   onClick={() => void copy(vpa, 'id')}
-                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[11px] font-bold text-navy-700 shadow-sm active:scale-95 dark:bg-white/10 dark:text-white"
+                  className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[11px] font-bold text-navy-700 shadow-sm active:scale-95 dark:bg-white/10 dark:text-white"
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   {copied === 'id' ? t('upi.copiedId') : t('upi.copyId')}

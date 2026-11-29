@@ -410,13 +410,13 @@ export default function ReportsPage() {
   const matchingCount = reportType === 'passes' ? filteredPasses.length : filteredPayments.length
 
   return (
-    <PullToRefresh onRefresh={() => refresh()}>
+    <PullToRefresh onRefresh={async () => { await refresh() }}>
       <div className="px-page py-4 lg:mx-auto lg:max-w-5xl lg:py-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-sm text-navy-500 dark:text-navy-200">{t('reports.subtitle')}</p>
-            <p className="mt-1 text-xs font-semibold text-navy-400 dark:text-navy-300">
-              {t('reports.matchingRecords', { n: matchingCount })} · {rangeLabel}
+            <p className="mt-1 text-xs font-semibold text-navy-500 dark:text-navy-300" aria-live="polite">
+              {ready ? `${t('reports.matchingRecords', { n: matchingCount })} · ${rangeLabel}` : t('common.loading')}
             </p>
           </div>
           <Button
@@ -457,14 +457,14 @@ export default function ReportsPage() {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t('reports.searchPlaceholder')}
                 aria-label={t('reports.searchPlaceholder')}
-                className="field min-h-[44px] pl-10 pr-9 text-sm"
+                className="field min-h-[44px] pl-10 pr-12 text-base"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label={t('action.clear')}
-                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-navy-400 hover:bg-navy-50 dark:hover:bg-white/10"
+                  className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-navy-500 hover:bg-navy-50 dark:text-navy-300 dark:hover:bg-white/10"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -481,8 +481,9 @@ export default function ReportsPage() {
                     key={preset}
                     type="button"
                     onClick={() => applyPreset(preset)}
+                    aria-pressed={active}
                     className={cn(
-                      'min-h-[40px] rounded-xl px-3 text-xs font-bold transition-colors',
+                      'min-h-[44px] rounded-xl px-3 text-xs font-bold transition-colors',
                       active
                         ? 'bg-[#1868FE] text-white shadow-sm'
                         : 'bg-navy-50 text-navy-700 hover:bg-navy-100 dark:bg-white/10 dark:text-navy-200',
@@ -496,8 +497,10 @@ export default function ReportsPage() {
               <button
                 type="button"
                 onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                aria-controls="report-filters-panel"
                 className={cn(
-                  'inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors',
+                  'inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors',
                   filtersOpen
                     ? 'border-[#1868FE]/40 bg-blue-50 text-[#1868FE] dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-300'
                     : 'border-navy-200 text-navy-700 dark:border-white/15 dark:text-navy-200',
@@ -516,7 +519,7 @@ export default function ReportsPage() {
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[#B91C1C] hover:bg-red-50 dark:text-[#FCA5A5] dark:hover:bg-red-500/10"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[#B91C1C] hover:bg-red-50 dark:text-[#FCA5A5] dark:hover:bg-red-500/10"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   {t('reports.clearFilters')}
@@ -526,7 +529,7 @@ export default function ReportsPage() {
           </div>
 
           {filtersOpen && (
-            <div className="mt-3 grid grid-cols-1 gap-3 border-t border-navy-100 pt-3 dark:border-white/10 sm:grid-cols-2 lg:grid-cols-4">
+            <div id="report-filters-panel" className="mt-3 grid grid-cols-1 gap-3 border-t border-navy-100 pt-3 dark:border-white/10 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label htmlFor="report-from-date" className="label text-xs">
                   {t('reports.fromDate')}
@@ -537,7 +540,7 @@ export default function ReportsPage() {
                   value={fromDate}
                   max={toDate || undefined}
                   onChange={(event) => setFromDate(event.target.value)}
-                  className="field min-h-[44px] text-sm"
+                  className="field min-h-[44px] text-base"
                 />
               </div>
 
@@ -551,7 +554,7 @@ export default function ReportsPage() {
                   value={toDate}
                   min={fromDate || undefined}
                   onChange={(event) => setToDate(event.target.value)}
-                  className="field min-h-[44px] text-sm"
+                  className="field min-h-[44px] text-base"
                 />
               </div>
 
@@ -634,7 +637,24 @@ export default function ReportsPage() {
           )}
         </section>
 
-        {reportType === 'passes' ? (
+        {!ready ? (
+          <div className="mt-4" role="status" aria-live="polite">
+            <span className="sr-only">{t('common.loading')}</span>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-hidden="true">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <div key={index} className="surface p-4">
+                  <div className="h-10 w-10 animate-pulse rounded-2xl bg-navy-100 dark:bg-white/10" />
+                  <div className="mt-3 h-3 w-2/3 animate-pulse rounded bg-navy-100 dark:bg-white/10" />
+                  <div className="mt-2 h-6 w-1/2 animate-pulse rounded bg-navy-100 dark:bg-white/10" />
+                </div>
+              ))}
+            </div>
+            <div className="surface mt-4 p-4" aria-hidden="true">
+              <div className="h-5 w-40 animate-pulse rounded bg-navy-100 dark:bg-white/10" />
+              <div className="mt-4 h-[210px] animate-pulse rounded-2xl bg-navy-50 dark:bg-white/5" />
+            </div>
+          </div>
+        ) : reportType === 'passes' ? (
           <>
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Metric
@@ -676,9 +696,14 @@ export default function ReportsPage() {
               </div>
 
               {filteredPasses.length === 0 ? (
-                <p className="py-8 text-center text-sm text-navy-400 dark:text-navy-300">{t('reports.noData')}</p>
+                <p className="py-8 text-center text-sm text-navy-500 dark:text-navy-300">{t('reports.noData')}</p>
               ) : (
-                <div className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 dark:border-white/10">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label={`${t('reports.passesList')} · ${t('reports.matchingRecords', { n: filteredPasses.length })}`}
+                  className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] dark:border-white/10"
+                >
                   <table className="w-full min-w-[840px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-navy-100 bg-navy-50/70 text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-300">
@@ -701,7 +726,7 @@ export default function ReportsPage() {
                             className="transition-colors hover:bg-navy-50/70 dark:hover:bg-white/[0.04]"
                           >
                             <td className="px-3.5 py-2.5">
-                              <Link to={`/admin/passes/${pass.id}`} className="flex items-center gap-2.5">
+                              <Link to={`/admin/passes/${pass.id}`} className="flex min-h-[44px] items-center gap-2.5">
                                 <Avatar name={pass.name} photo={pass.photo} size="sm" />
                                 <div className="min-w-0">
                                   <p className="truncate font-semibold text-navy-900 dark:text-white">{pass.name}</p>
@@ -734,13 +759,13 @@ export default function ReportsPage() {
                                   {pass.collectedBy}
                                 </span>
                               ) : (
-                                <span className="text-navy-400">—</span>
+                                <span className="text-navy-500 dark:text-navy-300">—</span>
                               )}
                             </td>
                             <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
                               <Link
                                 to={`/admin/passes/${pass.id}`}
-                                className="inline-flex items-center gap-1 font-mono font-bold text-navy-900 dark:text-white"
+                                className="inline-flex min-h-[44px] items-center gap-1 font-mono font-bold text-navy-900 dark:text-white"
                               >
                                 {formatMoney(pass.amount, lang)}
                                 <ChevronRight className="h-4 w-4 text-navy-300" aria-hidden="true" />
@@ -756,10 +781,15 @@ export default function ReportsPage() {
             </section>
 
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <section className="surface min-w-0 p-4" aria-labelledby="hourly-title">
+              <section className="surface min-w-0 p-4" aria-labelledby="hourly-title" aria-describedby="hourly-chart-summary">
                 <h2 id="hourly-title" className="text-base font-semibold text-navy-900 dark:text-white">
                   {t('admin.peakHours')}
                 </h2>
+                <p id="hourly-chart-summary" className="sr-only">
+                  {peak.entries > 0
+                    ? t('reports.insightPeakValue', { hour: `${peak.hour}:00`, n: peak.entries })
+                    : t('reports.noData')}
+                </p>
                 <div className="mt-2 h-[180px] w-full" aria-hidden="true">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                     <BarChart data={hourly} margin={{ top: 6, right: 6, left: -24, bottom: 0 }}>
@@ -785,12 +815,17 @@ export default function ReportsPage() {
                 </div>
               </section>
 
-              <section className="surface min-w-0 p-4" aria-labelledby="plans-title">
+              <section className="surface min-w-0 p-4" aria-labelledby="plans-title" aria-describedby="plans-chart-summary">
                 <h2 id="plans-title" className="text-base font-semibold text-navy-900 dark:text-white">
                   {t('reports.byPlan')}
                 </h2>
+                <p id="plans-chart-summary" className="sr-only">
+                  {planData.length > 0
+                    ? `${t('reports.revenue')}: ${formatMoney(planData.reduce((sum, entry) => sum + entry.value, 0), lang)}`
+                    : t('reports.noData')}
+                </p>
                 {planData.length === 0 ? (
-                  <p className="flex h-[180px] items-center justify-center text-xs text-navy-400 dark:text-navy-300">
+                  <p className="flex h-[180px] items-center justify-center text-xs text-navy-500 dark:text-navy-300">
                     {t('reports.noData')}
                   </p>
                 ) : (
@@ -913,16 +948,21 @@ export default function ReportsPage() {
                     <UserRound className="h-3.5 w-3.5 text-[#1868FE]" aria-hidden="true" />
                     <span>{c.label}:</span>
                     <span className="font-mono font-bold">{formatMoney(c.amount, lang)}</span>
-                    <span className="text-navy-400">({c.count})</span>
+                    <span className="text-navy-500 dark:text-navy-300">({c.count})</span>
                   </span>
                 ))}
               </div>
             )}
 
-            <section className="surface mt-4 min-w-0 p-4" aria-labelledby="collections-title">
+            <section className="surface mt-4 min-w-0 p-4" aria-labelledby="collections-title" aria-describedby="collections-chart-summary">
               <h2 id="collections-title" className="text-base font-semibold text-navy-900 dark:text-white">
                 {t('reports.byDay')}
               </h2>
+              <p id="collections-chart-summary" className="sr-only">
+                {paymentSeries.length > 0
+                  ? `${t('reports.revenue')}: ${formatMoney(paymentSummary.total, lang)}. ${t('reports.insightBestValue', { date: bestDay.label, amount: formatMoney(bestDay.revenue, lang) })}. ${t('common.days', { n: paymentSeries.length })}`
+                  : t('reports.noData')}
+              </p>
               <div className="mt-2 h-[210px] w-full" aria-hidden="true">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                   <AreaChart data={paymentSeries} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
@@ -961,7 +1001,7 @@ export default function ReportsPage() {
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
-              {paymentSummary.total === 0 && <p className="mt-1 text-center text-xs text-navy-400 dark:text-navy-300">{t('reports.noData')}</p>}
+              {paymentSummary.total === 0 && <p className="mt-1 text-center text-xs text-navy-500 dark:text-navy-300">{t('reports.noData')}</p>}
             </section>
 
             <section className="surface mt-4 p-4" aria-labelledby="filtered-payments-title">
@@ -973,9 +1013,14 @@ export default function ReportsPage() {
               </div>
 
               {filteredPayments.length === 0 ? (
-                <p className="py-8 text-center text-sm text-navy-400 dark:text-navy-300">{t('reports.noData')}</p>
+                <p className="py-8 text-center text-sm text-navy-500 dark:text-navy-300">{t('reports.noData')}</p>
               ) : (
-                <div className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 dark:border-white/10">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label={`${t('reports.paymentsList')} · ${t('reports.matchingRecords', { n: filteredPayments.length })}`}
+                  className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] dark:border-white/10"
+                >
                   <table className="w-full min-w-[900px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-navy-100 bg-navy-50/70 text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-300">
@@ -1105,7 +1150,7 @@ function Metric({
       </span>
       <p className="mt-2 text-[11px] font-semibold text-navy-500 dark:text-navy-300">{label}</p>
       <p className="mt-0.5 truncate font-mono text-lg font-bold tabular-nums text-navy-900 dark:text-white">{value}</p>
-      <p className="mt-0.5 truncate text-[10px] text-navy-400 dark:text-navy-400">{sub}</p>
+      <p className="mt-0.5 truncate text-[11px] text-navy-500 dark:text-navy-300">{sub}</p>
     </div>
   )
 }

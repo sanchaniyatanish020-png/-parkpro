@@ -120,7 +120,7 @@ export default function ParkedPage() {
   }
 
   return (
-    <PullToRefresh onRefresh={() => refresh()} className="min-h-[calc(100dvh-58px)]">
+    <PullToRefresh onRefresh={async () => { await refresh() }} className="min-h-[calc(100dvh-58px)]">
       <div className="px-page py-4 lg:mx-auto lg:max-w-4xl lg:py-7">
         <div className="flex items-end justify-between gap-3">
           <div>

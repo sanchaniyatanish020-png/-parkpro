@@ -12,12 +12,12 @@ import {
   TrendingUp,
   UserRound,
   Users,
-  X,
 } from 'lucide-react'
 import { useAuth } from '@/state/AuthContext'
 import { useSettings } from '@/state/SettingsContext'
 import { ApiError } from '@/lib/api'
 import { defaultHomeRoute } from '@/lib/permissions'
+import { Sheet } from '@/components/Sheet'
 import type { Lang } from '@/types'
 import { LANG_OPTIONS } from '@/lib/i18n'
 import { vibrate, HAPTIC } from '@/lib/haptics'
@@ -39,6 +39,7 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(settings.rememberDevice)
   const [busy, setBusy] = useState(false)
   const [lockoutSeconds, setLockoutSeconds] = useState(0)
+  const [lockoutMessage, setLockoutMessage] = useState('')
   const [forgotOpen, setForgotOpen] = useState(false)
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault()
+    if (busy) return
     if (!username.trim() || !password) {
       setError(t('auth.wrongPin'))
       return
@@ -76,20 +78,20 @@ export default function LoginPage() {
 
     setBusy(true)
     setError('')
+    setLockoutMessage('')
+    setLockoutSeconds(0)
     try {
       await signIn(username, password, rememberMe)
       playSound('success', settings.sound)
       vibrate(HAPTIC.success, settings.haptics)
     } catch (err) {
       if (err instanceof ApiError && err.status === 423 && err.remainingSeconds) {
+        setLockoutMessage(describeError(err))
         setLockoutSeconds(err.remainingSeconds)
+        setError('')
+      } else {
+        setError(describeError(err))
       }
-      const msg = describeError(err)
-      setError(
-        err instanceof ApiError && err.status === 423 && err.remainingSeconds
-          ? `${msg} (${formatCountdown(err.remainingSeconds)} remaining)`
-          : msg,
-      )
       playSound('error', settings.sound)
       vibrate(HAPTIC.error, settings.haptics)
     } finally {
@@ -254,13 +256,13 @@ export default function LoginPage() {
                 </p>
               </div>
 
-              {error && (
+              {(error || lockoutSeconds > 0) && (
                 <div
                   role="alert"
                   className="mb-4 flex items-center gap-2.5 rounded-2xl border border-red-200 bg-red-50/95 px-4 py-3 text-xs font-semibold text-red-700 animate-shake dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
                 >
                   <ShieldAlert className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
-                  <span>{error}</span>
+                  <span>{lockoutSeconds > 0 ? `${lockoutMessage} (${formatCountdown(lockoutSeconds)} remaining)` : error}</span>
                 </div>
               )}
 
@@ -288,7 +290,7 @@ export default function LoginPage() {
                     spellCheck={false}
                     autoComplete="username"
                     enterKeyHint="next"
-                    className="w-full bg-transparent py-3.5 pl-12 pr-4 text-base font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 outline-none sm:text-sm dark:text-white dark:placeholder:text-navy-300"
+                    className="w-full bg-transparent py-3.5 pl-12 pr-4 text-base font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 outline-none dark:text-white dark:placeholder:text-navy-300"
                   />
                 </div>
 
@@ -312,13 +314,13 @@ export default function LoginPage() {
                     placeholder={t('auth.passwordPlaceholder')}
                     autoComplete="current-password"
                     enterKeyHint="go"
-                    className="w-full bg-transparent py-3.5 pl-12 pr-12 text-base font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 outline-none sm:text-sm dark:text-white dark:placeholder:text-navy-300"
+                    className="w-full bg-transparent py-3.5 pl-12 pr-14 text-base font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 outline-none dark:text-white dark:placeholder:text-navy-300"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 transition-colors hover:text-slate-600 dark:text-navy-300 dark:hover:text-white"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl text-slate-400 transition-colors hover:text-slate-600 dark:text-navy-300 dark:hover:text-white"
+                    aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                   >
                     {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                   </button>
@@ -348,7 +350,7 @@ export default function LoginPage() {
                   <button
                     type="button"
                     onClick={() => setForgotOpen(true)}
-                    className="text-xs font-semibold text-[#1868FE] transition-colors hover:underline dark:text-sky-400"
+                    className="flex min-h-[44px] items-center text-xs font-semibold text-[#1868FE] transition-colors hover:underline dark:text-sky-400"
                   >
                     {t('auth.forgotPassword')}
                   </button>
@@ -356,11 +358,14 @@ export default function LoginPage() {
 
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || lockoutSeconds > 0}
                   className="mt-3 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#1868FE] to-[#2B7BFF] text-base font-bold text-white shadow-lg shadow-blue-500/25 transition-all duration-200 hover:from-[#155CE0] hover:to-[#246DE6] active:scale-[0.98] disabled:opacity-70 disabled:active:scale-100"
                 >
                   {busy ? (
-                    <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                      <span className="sr-only">{t('auth.signIn')}</span>
+                    </>
                   ) : (
                     <>
                       <span>{t('auth.signIn')}</span>
@@ -381,43 +386,32 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {forgotOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/40 p-4 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-sm rounded-3xl border border-slate-100 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-navy-900">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                <ShieldCheck className="h-5 w-5 text-[#1868FE] dark:text-sky-400" />
-                <span>{t('auth.forgotTitle')}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setForgotOpen(false)}
-                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-navy-300 dark:hover:bg-white/10 dark:hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-navy-200">
-              {t('auth.forgotBody')}
-            </p>
-            <div className="mt-3.5 rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 dark:border-sky-400/20 dark:bg-sky-400/10">
-              <p className="text-xs font-bold text-[#0B1F3A] dark:text-white">
-                {t('auth.ownerLabel')}: {settings.ownerName || 'Bhavesh Porva'}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-navy-300">
-                {t('auth.facilityLabel')}: {settings.siteName}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setForgotOpen(false)}
-              className="mt-5 min-h-[46px] w-full rounded-2xl bg-[#1868FE] text-xs font-bold text-white transition hover:bg-blue-600"
-            >
-              {t('auth.understood')}
-            </button>
-          </div>
+      <Sheet
+        open={forgotOpen}
+        onClose={() => setForgotOpen(false)}
+        title={t('auth.forgotTitle')}
+        footer={
+          <button
+            type="button"
+            onClick={() => setForgotOpen(false)}
+            className="min-h-[48px] w-full rounded-2xl bg-[#1868FE] text-sm font-bold text-white transition hover:bg-blue-600"
+          >
+            {t('auth.understood')}
+          </button>
+        }
+      >
+        <p className="text-sm leading-relaxed text-slate-600 dark:text-navy-200">
+          {t('auth.forgotBody')}
+        </p>
+        <div className="mt-3.5 rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 dark:border-sky-400/20 dark:bg-sky-400/10">
+          <p className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+            {t('auth.ownerLabel')}: {settings.ownerName || 'Bhavesh Porva'}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-navy-300">
+            {t('auth.facilityLabel')}: {settings.siteName}
+          </p>
         </div>
-      )}
+      </Sheet>
     </div>
   )
 }

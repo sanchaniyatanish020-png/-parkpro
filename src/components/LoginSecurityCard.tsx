@@ -1,33 +1,61 @@
 import { useEffect, useState } from 'react'
 import { Lock, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, type LoginSecuritySummary } from '@/lib/api'
-import { Badge } from '@/components/ui'
+import { Badge, Button } from '@/components/ui'
 import { formatTime } from '@/lib/utils'
+import { useSettings } from '@/state/SettingsContext'
 
 export function LoginSecurityCard() {
+  const { t } = useSettings()
   const [data, setData] = useState<LoginSecuritySummary | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [retryCount, setRetryCount] = useState(0)
 
   useEffect(() => {
     let active = true
+    setLoading(true)
+    setLoadError('')
     void api
       .loginSecurity()
       .then((res) => {
         if (active) setData(res)
       })
-      .catch(() => undefined)
+      .catch((error) => {
+        if (active) setLoadError(error instanceof Error ? error.message : t('toast.error'))
+      })
       .finally(() => {
         if (active) setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [])
+  }, [retryCount, t])
 
   if (loading) {
     return (
-      <section className="surface mt-4 p-4 lg:p-5">
-        <div className="h-24 animate-pulse rounded-xl bg-navy-50 dark:bg-white/5" />
+      <section className="surface mt-4 p-4 lg:p-5" role="status" aria-label={t('common.loading')}>
+        <span className="sr-only">{t('common.loading')}</span>
+        <div className="h-24 animate-pulse rounded-xl bg-navy-50 dark:bg-white/5" aria-hidden="true" />
+      </section>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <section className="surface mt-4 p-4 lg:p-5" aria-labelledby="login-security-title">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-[18px] w-[18px] text-[#1868FE]" aria-hidden="true" />
+          <h2 id="login-security-title" className="text-base font-semibold text-navy-900 dark:text-white">
+            {t('loginSecurity.title')}
+          </h2>
+        </div>
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-3 dark:border-rose-500/30 dark:bg-rose-500/10">
+          <p className="text-sm font-medium text-rose-800 dark:text-rose-200">{loadError}</p>
+          <Button variant="ghost" onClick={() => setRetryCount((count) => count + 1)} className="min-h-[44px] px-3 text-xs">
+            {t('action.retry')}
+          </Button>
+        </div>
       </section>
     )
   }
@@ -40,7 +68,7 @@ export function LoginSecurityCard() {
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-[18px] w-[18px] text-[#1868FE]" aria-hidden="true" />
           <h2 id="login-security-title" className="text-base font-semibold text-navy-900 dark:text-white">
-            Login Security
+            {t('loginSecurity.title')}
           </h2>
         </div>
         <div className="flex items-center gap-2">
@@ -76,7 +104,7 @@ export function LoginSecurityCard() {
             Recent Failed &amp; Lockouts
           </p>
           {data.recentFailed.length === 0 ? (
-            <p className="mt-2 text-xs text-navy-400">No failed login attempts recorded.</p>
+            <p className="mt-2 text-xs text-navy-600 dark:text-navy-300">No failed login attempts recorded.</p>
           ) : (
             <ul className="mt-2 space-y-1.5 text-xs">
               {data.recentFailed.slice(0, 5).map((ev) => (
@@ -86,7 +114,7 @@ export function LoginSecurityCard() {
                     @{ev.username}
                     {ev.outcome === 'locked' && <Badge tone="danger">Locked</Badge>}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-navy-400">
+                  <span className="shrink-0 font-mono text-[11px] text-navy-500 dark:text-navy-300">
                     {formatTime(ev.at)}{ev.ip ? ` · ${ev.ip}` : ''}
                   </span>
                 </li>
@@ -100,13 +128,13 @@ export function LoginSecurityCard() {
             Recent Successful Logins
           </p>
           {data.recentSuccess.length === 0 ? (
-            <p className="mt-2 text-xs text-navy-400">No recent logins.</p>
+            <p className="mt-2 text-xs text-navy-600 dark:text-navy-300">No recent logins.</p>
           ) : (
             <ul className="mt-2 space-y-1.5 text-xs">
               {data.recentSuccess.slice(0, 5).map((ev) => (
                 <li key={ev.id} className="flex items-center justify-between gap-2">
                   <span className="truncate font-medium text-navy-800 dark:text-navy-100">@{ev.username}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-navy-400">
+                  <span className="shrink-0 font-mono text-[11px] text-navy-500 dark:text-navy-300">
                     {formatTime(ev.at)}{ev.ip ? ` · ${ev.ip}` : ''}
                   </span>
                 </li>

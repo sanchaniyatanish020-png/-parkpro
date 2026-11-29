@@ -23,6 +23,7 @@ import { Avatar, Button, EmptyState, KeyValue, PassStatusBadge, Segmented, Skele
 import { Sheet } from '@/components/Sheet'
 import { UpiPaySheet } from '@/components/UpiPaySheet'
 import { PassCard } from '@/components/PassCard'
+import { createTranslator } from '@/lib/i18n'
 import { copyText, openWhatsApp, shareImage } from '@/lib/share'
 import { HAPTIC, vibrate } from '@/lib/haptics'
 import {
@@ -58,18 +59,39 @@ export default function PassDetailPage() {
 
   const shareText = pass
     ? t('passes.shareText', {
-        name: pass.name,
-        site: settings.siteName,
-        vehicle: formatPlate(pass.vehicle),
-        date: formatDate(pass.endDate, lang),
-        token: pass.token,
-      })
+      name: pass.name,
+      site: settings.siteName,
+      vehicle: formatPlate(pass.vehicle),
+      date: formatDate(pass.endDate, lang),
+      token: pass.token,
+    })
     : ''
+
+  const whatsappShareText = pass
+    ? createTranslator('gu')('passes.shareText', {
+      name: pass.name,
+      site: settings.siteName,
+      vehicle: formatPlate(pass.vehicle),
+      date: formatDate(pass.endDate, 'gu'),
+      token: pass.token,
+    })
+    : ''
+
+  const vehicleRate = useMemo(() => {
+    if (!pass) return settings.monthlyRate
+    return pass.vehicleType === 'suv'
+      ? settings.rateSuv
+      : pass.vehicleType === 'bike'
+        ? settings.rateBike
+        : pass.vehicleType === 'ev'
+          ? settings.rateEv
+          : settings.rateCar
+  }, [pass, settings.monthlyRate, settings.rateCar, settings.rateSuv, settings.rateBike, settings.rateEv])
 
   const preview = useMemo(() => {
     if (!pass) return null
-    return renewMonthEndAndPrice(pass.endDate, new Date(), settings.monthlyRate)
-  }, [pass, settings.monthlyRate])
+    return renewMonthEndAndPrice(pass.endDate, new Date(), vehicleRate || settings.monthlyRate)
+  }, [pass, vehicleRate, settings.monthlyRate])
 
   const openRenew = () => {
     if (!pass) return
@@ -126,18 +148,18 @@ export default function PassDetailPage() {
     if (ok) toast({ message: t('passes.copied'), tone: 'success' })
   }
 
-  const submitRenew = async (): Promise<boolean> => {
+  const submitRenew = async (transactionId?: string): Promise<boolean> => {
     if (!pass) return false
     setSaving(true)
     try {
-      const updated = await renewPass(pass, 'monthly', payment)
+      const updated = await renewPass(pass, 'monthly', payment, { transactionId })
       vibrate(HAPTIC.success, settings.haptics)
       toast({ message: t('passes.renewed', { date: formatDate(updated.endDate, lang) }), tone: 'success' })
       setUpiOpen(false)
       setRenewOpen(false)
       return true
-    } catch {
-      toast({ message: t('toast.error'), tone: 'error' })
+    } catch (err) {
+      toast({ message: err instanceof Error ? err.message : t('toast.error'), tone: 'error' })
       return false
     } finally {
       setSaving(false)
@@ -237,7 +259,7 @@ export default function PassDetailPage() {
                 </a>
                 <button
                   type="button"
-                  onClick={() => openWhatsApp(pass.phone, shareText)}
+                  onClick={() => openWhatsApp(pass.phone, whatsappShareText)}
                   aria-label={t('passes.shareWhatsapp')}
                   className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#DCFCE7] text-[#15803D] active:scale-95 dark:bg-[#16A34A]/15 dark:text-[#86EFAC]"
                 >
@@ -406,7 +428,7 @@ export default function PassDetailPage() {
           setUpiOpen(false)
           setRenewOpen(true)
         }}
-        onConfirm={() => void submitRenew()}
+        onConfirm={(transactionId) => void submitRenew(transactionId)}
       />
 
       <Sheet

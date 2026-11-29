@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Role, Session, StaffPermissionKey, StaffPermissions } from '@/types'
-import { AUTH_KEY, SESSION_KEY, passwordForRole } from '@/lib/settings'
+import { AUTH_KEY, SESSION_KEY } from '@/lib/settings'
 import { hasPermission, resolvePermissions } from '@/lib/permissions'
 import { useSettings } from '@/state/SettingsContext'
 import { uid } from '@/lib/utils'
@@ -15,6 +15,8 @@ interface StoredAuth {
   at: number
   exp?: number
   lastActive: number
+  unlockSalt?: string
+  unlockHash?: string
 }
 
 interface AuthContextValue {
@@ -30,7 +32,7 @@ interface AuthContextValue {
   signInDemo: (role: Role, remember: boolean) => Promise<void>
   signOut: () => void
   lock: () => void
-  unlock: (password: string) => boolean
+  unlock: (password: string) => Promise<void>
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   touch: () => void
 }
@@ -68,12 +70,47 @@ function writeStored(record: StoredAuth, remember: boolean): void {
 }
 
 function clearStored(): void {
-  localStorage.removeItem(AUTH_KEY)
-  sessionStorage.removeItem(SESSION_KEY)
+  try {
+    localStorage.removeItem(AUTH_KEY)
+  } catch {
+    /* storage can be unavailable in private or restricted contexts */
+  }
+  try {
+    sessionStorage.removeItem(SESSION_KEY)
+  } catch {
+    /* ignore unavailable session storage */
+  }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+}
+
+async function deriveUnlockHash(password: string, salt: Uint8Array): Promise<string | undefined> {
+  if (!crypto.subtle) return undefined
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: new Uint8Array(salt).buffer, iterations: 120_000, hash: 'SHA-256' },
+    key,
+    256,
+  )
+  return toBase64(new Uint8Array(bits))
+}
+
+async function createUnlockVerifier(password: string): Promise<Pick<StoredAuth, 'unlockSalt' | 'unlockHash'>> {
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const unlockHash = await deriveUnlockHash(password, salt)
+  return { unlockSalt: toBase64(salt), unlockHash }
+}
+
+async function verifyUnlockPassword(password: string, salt: string, expected: string): Promise<boolean> {
+  const bytes = Uint8Array.from(atob(salt), (char) => char.charCodeAt(0))
+  const actual = await deriveUnlockHash(password, bytes)
+  return actual !== undefined && actual === expected
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { settings, update } = useSettings()
+  const { t, settings, update } = useSettings()
   const initial = useRef<StoredAuth | null>(readStored()).current
 
   const [session, setSession] = useState<StoredAuth | null>(() => (initial && hasToken() ? initial : null))
@@ -117,10 +154,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const completeSignIn = useCallback(
-    (result: AuthResponse, method: Session['method'], keepSignedIn: boolean) => {
+    async (result: AuthResponse, method: Session['method'], keepSignedIn: boolean, password?: string) => {
       setToken(result.token, keepSignedIn)
       const at = Date.now()
       lastActive.current = at
+      const verifier = password ? await createUnlockVerifier(password) : {}
       const record: StoredAuth = {
         role: result.user.role,
         username: result.user.username,
@@ -129,11 +167,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         permissions: resolvePermissions(result.user.role, result.user.permissions),
         at,
         lastActive: at,
+        ...verifier,
       }
       setSession(record)
       setLocked(false)
       writeStored(record, keepSignedIn)
-      update({ role: result.user.role, rememberDevice: keepSignedIn })
+      if (result.user.role === 'staff' && result.user.name) {
+        update({ role: result.user.role, staffName: result.user.name, rememberDevice: keepSignedIn })
+      } else if (result.user.role === 'owner' && result.user.name) {
+        update({ role: result.user.role, ownerName: result.user.name, rememberDevice: keepSignedIn })
+      } else {
+        update({ role: result.user.role, rememberDevice: keepSignedIn })
+      }
       void api
         .createLog({
           id: uid('log_'),
@@ -150,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(
     async (usernameInput: string, password: string, keepSignedIn: boolean) => {
       const result = await api.login(usernameInput.trim(), password)
-      completeSignIn(result, 'password', keepSignedIn)
+      await completeSignIn(result, 'password', keepSignedIn, password)
     },
     [completeSignIn],
   )
@@ -158,7 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInDemo = useCallback(
     async (nextRole: Role, keepSignedIn: boolean) => {
       const result = await api.demoLogin(nextRole)
-      completeSignIn(result, 'demo', keepSignedIn)
+      await completeSignIn(result, 'demo', keepSignedIn)
     },
     [completeSignIn],
   )
@@ -176,6 +221,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         writeStored(next, localStorage.getItem(AUTH_KEY) !== null)
         return next
       })
+      if (user.role === 'staff' && user.name) {
+        update({ staffName: user.name })
+      } else if (user.role === 'owner' && user.name) {
+        update({ ownerName: user.name })
+      }
     }
 
     api
@@ -241,23 +291,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session])
 
   const unlock = useCallback(
-    (password: string) => {
-      const expected = passwordForRole(role, settings)
-      if (password !== expected) return false
+    async (password: string) => {
+      try {
+        await api.unlock(password)
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 0) throw error
+        if (!session?.unlockSalt || !session.unlockHash) {
+          throw new Error(t('auth.offlineUnlockSetup'))
+        }
+        if (!(await verifyUnlockPassword(password, session.unlockSalt, session.unlockHash))) {
+          throw new Error(t('auth.wrongPin'))
+        }
+      }
       setLocked(false)
       lastActive.current = Date.now()
-      return true
     },
-    [role, settings],
+    [t, username, session?.unlockSalt, session?.unlockHash],
   )
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       await api.changePassword(currentPassword, newPassword)
-      // Keep the device lock screen in step with the account password.
-      update(role === 'owner' ? { adminPassword: newPassword } : { staffPassword: newPassword })
+      const verifier = await createUnlockVerifier(newPassword)
+      setSession((prev) => {
+        if (!prev) return prev
+        const next = { ...prev, ...verifier }
+        writeStored(next, localStorage.getItem(AUTH_KEY) !== null)
+        return next
+      })
     },
-    [role, update],
+    [],
   )
 
   useEffect(() => {

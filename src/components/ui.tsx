@@ -54,7 +54,7 @@ export type BadgeTone = 'success' | 'warning' | 'danger' | 'neutral' | 'amber' |
 const BADGE_TONES: Record<BadgeTone, string> = {
   success: 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]',
   warning: 'bg-[#FFEDD5] text-[#9A3412] dark:bg-[#F97316]/15 dark:text-[#FDBA74]',
-  danger: 'bg-[#FEE2E2] text-[#991B1B] dark:bg-[#DC2626]/18 dark:text-[#FCA5A5]',
+  danger: 'bg-[#FEE2E2] text-[#991B1B] dark:bg-[#DC2626]/[0.18] dark:text-[#FCA5A5]',
   neutral: 'bg-navy-100 text-navy-700 dark:bg-white/10 dark:text-navy-100',
   amber: 'bg-blue-100 text-[#1E40AF] dark:bg-blue-500/20 dark:text-blue-300',
   navy: 'bg-navy-900 text-white dark:bg-white dark:text-navy-900',
@@ -216,7 +216,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     >
       <div className="relative">
         {Icon && (
-          <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-navy-400" aria-hidden="true" />
+          <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-navy-400 dark:text-navy-300" aria-hidden="true" />
         )}
         <input
           ref={ref}
@@ -297,6 +297,7 @@ export function SelectInput({ label, error, hint, optionalLabel, className, id, 
       <select
         id={selectId}
         aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${selectId}-error` : hint ? `${selectId}-hint` : undefined}
         className={cn('field appearance-none bg-[length:18px] pr-10', className)}
         style={{
           backgroundImage:
@@ -327,6 +328,7 @@ export function TextareaInput({ label, error, hint, optionalLabel, className, id
       <textarea
         id={areaId}
         aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${areaId}-error` : hint ? `${areaId}-hint` : undefined}
         className={cn('field min-h-[96px] resize-none py-3', className)}
         {...rest}
       />
@@ -350,7 +352,7 @@ export function Segmented<T extends string>({
   className?: string
 }) {
   return (
-    <div role="tablist" aria-label={ariaLabel} className={cn('no-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-navy-100/80 p-1 dark:bg-white/[0.06]', className)}>
+    <div role="group" aria-label={ariaLabel} className={cn('no-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-navy-100/80 p-1 dark:bg-white/[0.06]', className)}>
       {options.map((option) => {
         const active = option.id === value
         const Icon = option.icon
@@ -358,8 +360,7 @@ export function Segmented<T extends string>({
           <button
             key={option.id}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => onChange(option.id)}
             className={cn(
               'flex min-h-[44px] flex-1 snap-start items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-semibold transition-colors',
@@ -459,17 +460,23 @@ export function Toggle({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
-          checked ? 'bg-[#1868FE]' : invert ? 'bg-white/20' : 'bg-slate-200 dark:bg-white/20',
+          'relative inline-flex h-11 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none inline-block h-6 w-6 rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out',
-            checked ? 'translate-x-5' : 'translate-x-0',
+            'absolute inset-x-0 top-1/2 h-7 -translate-y-1/2 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out',
+            checked ? 'bg-[#1868FE]' : invert ? 'bg-white/20' : 'bg-slate-200 dark:bg-white/20',
           )}
-        />
+        >
+          <span
+            className={cn(
+              'pointer-events-none absolute left-0 top-0 h-6 w-6 rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out',
+              checked ? 'translate-x-5' : 'translate-x-0',
+            )}
+          />
+        </span>
       </button>
     </div>
   )

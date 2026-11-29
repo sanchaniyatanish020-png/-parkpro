@@ -30,7 +30,7 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         display_override: ['window-controls-overlay', 'standalone'],
-        orientation: 'portrait-primary',
+        orientation: 'any',
         background_color: '#0B1F3A',
         theme_color: '#0B1F3A',
         lang: 'en-IN',
@@ -64,27 +64,6 @@ export default defineConfig({
             options: {
               cacheName: 'parkpro-heavy-libs',
               expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 90 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          {
-            // Wire this to your real API. Passes are also mirrored in IndexedDB for offline scanning.
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/passes'),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'parkpro-passes',
-              networkTimeoutSeconds: 3,
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 30 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'parkpro-api',
-              networkTimeoutSeconds: 4,
-              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 * 24 * 7 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

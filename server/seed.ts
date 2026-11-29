@@ -270,7 +270,7 @@ function seedDemoData(): void {
 export function seedIfEmpty(): void {
   if (countUsers() === 0) seedUsers()
   seedSite()
-  if (listPasses().length === 0) seedDemoData()
+  if (env.seedDemoData && listPasses().length === 0) seedDemoData()
 }
 
 export function resetDemoData(): void {

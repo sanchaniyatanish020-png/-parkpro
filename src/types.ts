@@ -38,8 +38,6 @@ export interface Pass {
   amount: number
   paymentMode?: PaymentMode
   transactionId?: string
-  advanceUsed?: number
-  advanceSaved?: number
   collectedBy?: string
   collectedByUsername?: string
   slot?: string
@@ -74,8 +72,6 @@ export interface WalkIn {
   amount: number
   paymentMode?: PaymentMode
   transactionId?: string
-  advanceUsed?: number
-  advanceSaved?: number
   collectedBy?: string
   collectedByUsername?: string
   at: string
@@ -100,12 +96,6 @@ export interface AppSettings {
   sound: boolean
   haptics: boolean
   autoLockMin: number
-  adminUsername: string
-  adminPassword: string
-  staffUsername: string
-  staffPassword: string
-  pin?: string
-  ownerPin?: string
   rememberDevice: boolean
   capacity: number
   monthlyRate: number
@@ -135,13 +125,14 @@ export interface AppSettings {
 export interface Session {
   role: Role
   unlocked: boolean
-  method: 'password' | 'pin' | 'demo'
+  method: 'password' | 'demo'
   at: number
 }
 
 export type ScanInput = {
   text: string
   source: 'camera' | 'manual'
+  eventId?: string
 }
 
 export interface ScanFeedback {
@@ -152,6 +143,8 @@ export interface ScanFeedback {
   at: string
   message?: string
   eventId?: string
+  kind?: 'scan' | 'not_found' | 'error'
+  pendingSync?: boolean
 }
 
 export type PayMode = PaymentMode
@@ -167,8 +160,6 @@ export interface NewPassInput {
   amount: number
   paymentMode?: PaymentMode
   transactionId?: string
-  advanceUsed?: number
-  advanceSaved?: number
   collectedBy?: string
   collectedByUsername?: string
   slot?: string

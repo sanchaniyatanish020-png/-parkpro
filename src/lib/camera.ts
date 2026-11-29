@@ -30,6 +30,9 @@ export async function getCameraStream(facing: Facing): Promise<MediaStream> {
       // Retry with the most permissive video constraint.
       return navigator.mediaDevices.getUserMedia({ audio: false, video: true })
     }
+    if (name === 'AbortError') {
+      throw new DOMException('Camera start was cancelled', 'CameraCancelledError')
+    }
     throw error
   }
 }
@@ -75,10 +78,11 @@ export function captureVideoFrame(video: HTMLVideoElement): string | null {
   return canvas.toDataURL('image/jpeg', 0.85)
 }
 
-export function cameraErrorMessage(error: unknown): 'denied' | 'notfound' | 'insecure' | 'unknown' {
+export function cameraErrorMessage(error: unknown): 'denied' | 'notfound' | 'insecure' | 'unknown' | 'cancelled' {
   if (!isSecureCameraContext()) return 'insecure'
   const name = (error as DOMException)?.name
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return 'denied'
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'notfound'
+  if (name === 'AbortError' || name === 'CameraCancelledError') return 'cancelled'
   return 'unknown'
 }

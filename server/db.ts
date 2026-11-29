@@ -110,6 +110,7 @@ db.exec(`
     photo TEXT,
     amount REAL NOT NULL,
     payment_mode TEXT NOT NULL DEFAULT 'cash',
+    transaction_id TEXT,
     collected_by TEXT,
     collected_by_username TEXT,
     at TEXT NOT NULL,
@@ -169,34 +170,6 @@ db.exec(`
     at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events(at);
-
-  CREATE TABLE IF NOT EXISTS customer_balances (
-    phone TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    vehicle TEXT,
-    balance REAL NOT NULL DEFAULT 0 CHECK (balance >= 0),
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS khata_transactions (
-    id TEXT PRIMARY KEY,
-    phone TEXT NOT NULL,
-    customer_name TEXT NOT NULL,
-    vehicle TEXT,
-    pass_id TEXT,
-    pass_token TEXT,
-    type TEXT NOT NULL CHECK (type IN ('credit', 'debit', 'adjustment')),
-    prev_balance REAL NOT NULL,
-    amount_added REAL NOT NULL DEFAULT 0,
-    amount_used REAL NOT NULL DEFAULT 0,
-    new_balance REAL NOT NULL CHECK (new_balance >= 0),
-    payment_mode TEXT,
-    description TEXT NOT NULL,
-    by_name TEXT,
-    by_username TEXT,
-    at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_khata_tx_phone ON khata_transactions(phone, at);
 `)
 
 const userColumns = db.prepare('PRAGMA table_info(users)').all() as { name: string }[]
@@ -238,6 +211,9 @@ if (!passColumns.some((col) => col.name === 'collected_by_username')) {
 const walkinColumns = db.prepare('PRAGMA table_info(walkins)').all() as { name: string }[]
 if (!walkinColumns.some((col) => col.name === 'payment_mode')) {
   db.exec("ALTER TABLE walkins ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'cash'")
+}
+if (!walkinColumns.some((col) => col.name === 'transaction_id')) {
+  db.exec('ALTER TABLE walkins ADD COLUMN transaction_id TEXT')
 }
 if (!walkinColumns.some((col) => col.name === 'collected_by')) {
   db.exec('ALTER TABLE walkins ADD COLUMN collected_by TEXT')

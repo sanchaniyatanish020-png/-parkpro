@@ -74,8 +74,10 @@
         try {
           var raw = localStorage.getItem('parkpro.settings.v1')
           var settings = raw ? JSON.parse(raw) : {}
-          var theme = settings.theme && settings.theme !== 'system' ? settings.theme : 'light'
-          var dark = theme === 'dark'
+          var theme = settings.theme === 'system' || settings.theme === 'light' || settings.theme === 'dark'
+            ? settings.theme
+            : 'light'
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
           var root = document.documentElement
           root.classList.toggle('dark', dark)
           root.style.colorScheme = dark ? 'dark' : 'light'

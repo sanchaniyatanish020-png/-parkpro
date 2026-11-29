@@ -1,7 +1,7 @@
 import type { StatementSync } from 'node:sqlite'
-import type { AuditLog, LogKind, Pass, ScanEvent, StaffPermissions, WalkIn } from '../src/types'
+import type { AuditLog, LogKind, Pass, ScanEvent, ScanOutcome, StaffPermissions, WalkIn } from '../src/types'
 import { resolvePermissions } from '../src/lib/permissions'
-import { normalizePlate } from '../src/lib/utils'
+import { normalizePlate, passStatus } from '../src/lib/utils'
 import { db } from './db'
 
 // Re-preparing a fixed SQL string on every call burns parse time in the scan
@@ -133,6 +133,7 @@ function toWalkIn(row: Row): WalkIn {
     photo: row.photo == null ? undefined : String(row.photo),
     amount: Number(row.amount),
     paymentMode: (row.payment_mode as WalkIn['paymentMode']) || 'cash',
+    transactionId: row.transaction_id == null ? undefined : String(row.transaction_id),
     collectedBy: row.collected_by == null ? undefined : String(row.collected_by),
     collectedByUsername: row.collected_by_username == null ? undefined : String(row.collected_by_username),
     at: String(row.at),
@@ -352,17 +353,16 @@ export function findPassByQuery(query: string): Pass | null {
   const tokenRow = stmt('SELECT * FROM passes WHERE token = ?').get(token) as Row | undefined
   if (tokenRow) return toPass(tokenRow)
 
-  const byVehicle = db
-    .prepare('SELECT * FROM passes WHERE vehicle = ?')
-    .get(normalizePlate(raw)) as Row | undefined
-  if (byVehicle) return toPass(byVehicle)
-
-  const digits = raw.replace(/\D/g, '')
-  if (digits.length >= 10) {
-    const phoneRow = stmt('SELECT * FROM passes WHERE phone = ?').get(digits.slice(-10)) as Row | undefined
-    if (phoneRow) return toPass(phoneRow)
-  }
-  return null
+  const candidates = stmt(
+    `SELECT * FROM passes
+     WHERE vehicle = ? OR (length(replace(replace(?, '-', ''), ' ', '')) >= 10 AND phone = ?)
+     ORDER BY CASE WHEN end_date >= date('now') THEN 0 ELSE 1 END,
+       CASE WHEN end_date >= date('now') THEN end_date END DESC,
+       CASE WHEN end_date >= date('now') THEN created_at END DESC,
+       end_date DESC, created_at DESC, id
+     LIMIT 1`,
+  ).get(normalizePlate(raw), raw, raw.replace(/\D/g, '').slice(-10)) as Row | undefined
+  return candidates ? toPass(candidates) : null
 }
 
 /* ---------------------------------- scans --------------------------------- */
@@ -376,6 +376,12 @@ export function upsertScan(scan: ScanEvent): void {
     `INSERT INTO scans (id, pass_id, token, name, phone, vehicle, photo, direction, outcome, at, source, synced)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
+       pass_id = COALESCE(excluded.pass_id, scans.pass_id),
+       token = COALESCE(excluded.token, scans.token),
+       name = COALESCE(excluded.name, scans.name),
+       phone = COALESCE(excluded.phone, scans.phone),
+       vehicle = COALESCE(excluded.vehicle, scans.vehicle),
+       photo = COALESCE(excluded.photo, scans.photo),
        direction = excluded.direction, outcome = excluded.outcome, synced = excluded.synced`,
   ).run(
     scan.id,
@@ -394,10 +400,107 @@ export function upsertScan(scan: ScanEvent): void {
 }
 
 export function lastRealScan(passId: string): ScanEvent | null {
-  const row = db
-    .prepare("SELECT * FROM scans WHERE pass_id = ? AND direction <> 'DENIED' ORDER BY at DESC LIMIT 1")
-    .get(passId) as Row | undefined
+  const row = stmt(
+    "SELECT * FROM scans WHERE pass_id = ? AND direction <> 'DENIED' ORDER BY at DESC LIMIT 1",
+  ).get(passId) as Row | undefined
   return row ? toScan(row) : null
+}
+
+export function reconcileScan(input: ScanEvent): { event: ScanEvent; pass?: Pass } {
+  const existing = stmt('SELECT * FROM scans WHERE id = ?').get(input.id) as Row | undefined
+  if (existing) {
+    const event = toScan(existing)
+    const pass = event.passId ? getPass(event.passId) ?? undefined : undefined
+    return { event, pass }
+  }
+
+  const pass = input.passId ? getPass(input.passId) : findPassByQuery(input.token ?? '')
+  if (!pass) {
+    return {
+      event: {
+        ...input,
+        passId: undefined,
+        direction: 'DENIED',
+        outcome: 'unknown',
+        synced: true,
+      },
+    }
+  }
+
+  const history = stmt(
+    "SELECT direction, at FROM scans WHERE pass_id = ? AND direction <> 'DENIED' AND at <= ? ORDER BY at ASC",
+  ).all(pass.id, input.at) as Pick<Row, 'direction' | 'at'>[]
+  const last = history[history.length - 1]
+  const passState = passStatus(pass, new Date(input.at))
+  const status: ScanOutcome =
+    input.outcome === 'expired' || input.outcome === 'expiring'
+      ? input.outcome
+      : passState === 'expired'
+        ? 'expired'
+        : passState === 'expiring'
+          ? 'expiring'
+          : 'success'
+  const event: ScanEvent = {
+    ...input,
+    passId: pass.id,
+    token: pass.token,
+    name: pass.name,
+    phone: pass.phone,
+    vehicle: pass.vehicle,
+    photo: pass.photo,
+    direction: status === 'expired' ? 'DENIED' : last?.direction === 'IN' ? 'OUT' : 'IN',
+    outcome: status,
+    synced: true,
+  }
+  return { event, pass }
+}
+
+function recalculatePassDirections(passId: string): ScanEvent[] {
+  const rows = stmt('SELECT * FROM scans WHERE pass_id = ? ORDER BY at ASC, id ASC').all(passId) as Row[]
+  let lastDirection: ScanEvent['direction'] | null = null
+  return rows.map((row) => {
+    const event = toScan(row)
+    let direction = event.direction
+    if (event.outcome === 'expired') {
+      direction = 'DENIED'
+    } else if (event.outcome !== 'unknown') {
+      direction = lastDirection === 'IN' ? 'OUT' : 'IN'
+      lastDirection = direction
+    }
+    if (direction !== event.direction) {
+      stmt('UPDATE scans SET direction = ? WHERE id = ?').run(direction, event.id)
+    }
+    return { ...event, direction }
+  })
+}
+
+export function reconcileScans(scans: ScanEvent[]): { event: ScanEvent; pass?: Pass }[] {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const affectedPasses = new Set<string>()
+    const canonical = [...scans]
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id))
+      .map((scan) => {
+        const result = reconcileScan(scan)
+        upsertScan(result.event)
+        if (result.pass) affectedPasses.add(result.pass.id)
+        return result
+      })
+
+    const recalculated = new Map<string, ScanEvent>()
+    affectedPasses.forEach((passId) => {
+      recalculatePassDirections(passId).forEach((event) => recalculated.set(event.id, event))
+    })
+    canonical.forEach((result) => {
+      const saved = recalculated.get(result.event.id)
+      if (saved) result.event = saved
+    })
+    db.exec('COMMIT')
+    return canonical
+  } catch (error) {
+    try { db.exec('ROLLBACK') } catch { /* preserve the original error */ }
+    throw error
+  }
 }
 
 /* --------------------------------- walk-ins -------------------------------- */
@@ -408,11 +511,12 @@ export function listWalkIns(): WalkIn[] {
 
 export function upsertWalkIn(entry: WalkIn): void {
   stmt(
-    `INSERT INTO walkins (id, name, phone, vehicle, vehicle_type, photo, amount, payment_mode, collected_by, collected_by_username, at, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO walkins (id, name, phone, vehicle, vehicle_type, photo, amount, payment_mode, transaction_id, collected_by, collected_by_username, at, synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        synced = excluded.synced,
        payment_mode = excluded.payment_mode,
+       transaction_id = COALESCE(excluded.transaction_id, walkins.transaction_id),
        collected_by = COALESCE(excluded.collected_by, walkins.collected_by),
        collected_by_username = COALESCE(excluded.collected_by_username, walkins.collected_by_username)`,
   ).run(
@@ -424,6 +528,7 @@ export function upsertWalkIn(entry: WalkIn): void {
     entry.photo ?? null,
     entry.amount,
     entry.paymentMode ?? 'cash',
+    entry.transactionId ?? null,
     entry.collectedBy ?? null,
     entry.collectedByUsername ?? null,
     entry.at,
@@ -808,9 +913,8 @@ export function recordLoginFailure(
   const now = new Date()
   const nowIso = now.toISOString()
   const current = getLoginLockout(accountKey)
-  const prevCount = current && (!current.lockedUntil || new Date(current.lockedUntil).getTime() <= now.getTime())
-    ? current.failedCount
-    : 0
+  const lockExpired = Boolean(current?.lockedUntil && new Date(current.lockedUntil).getTime() <= now.getTime())
+  const prevCount = current && !lockExpired ? current.failedCount : 0
   const nextCount = prevCount + 1
   const lockedUntil = nextCount >= 5 ? new Date(now.getTime() + 15 * 60_000).toISOString() : null
 
@@ -834,6 +938,10 @@ export function recordLoginFailure(
   )
 
   return { failedCount: nextCount, lockedUntil: lockedUntil ?? undefined }
+}
+
+export function clearLoginFailures(accountKey: string): void {
+  stmt('UPDATE login_lockouts SET failed_count = 0, locked_until = NULL WHERE account_key = ?').run(accountKey)
 }
 
 export function recordLoginSuccess(accountKey: string, username: string, userId: string, ip: string): void {
@@ -886,184 +994,6 @@ export function getLoginSecuritySummary() {
     recentSuccess: recentSuccessRows.map(toEvent),
     recentFailed: recentFailedRows.map(toEvent),
     lockoutHistory: lockoutHistoryRows.map(toEvent),
-  }
-}
-
-/* -------------------------- customer advance khata ------------------------- */
-
-export interface CustomerBalanceRecord {
-  phone: string
-  name: string
-  vehicle?: string
-  balance: number
-  updatedAt: string
-}
-
-export interface KhataTransactionRecord {
-  id: string
-  phone: string
-  customerName: string
-  vehicle?: string
-  passId?: string
-  passToken?: string
-  type: 'credit' | 'debit' | 'adjustment'
-  prevBalance: number
-  amountAdded: number
-  amountUsed: number
-  newBalance: number
-  paymentMode?: string
-  description: string
-  byName?: string
-  byUsername?: string
-  at: string
-}
-
-function normalizePhone10(phone: string): string {
-  return phone.replace(/\D/g, '').slice(-10)
-}
-
-export function getCustomerBalance(phone: string): CustomerBalanceRecord | null {
-  const clean = normalizePhone10(phone)
-  if (clean.length < 10) return null
-  const row = stmt('SELECT * FROM customer_balances WHERE phone = ?').get(clean) as Row | undefined
-  if (!row) return null
-  return {
-    phone: String(row.phone),
-    name: String(row.name),
-    vehicle: row.vehicle ? String(row.vehicle) : undefined,
-    balance: Number(row.balance ?? 0),
-    updatedAt: String(row.updated_at),
-  }
-}
-
-export function listCustomerBalances(): CustomerBalanceRecord[] {
-  return (stmt('SELECT * FROM customer_balances ORDER BY balance DESC, updated_at DESC').all() as Row[]).map((row) => ({
-    phone: String(row.phone),
-    name: String(row.name),
-    vehicle: row.vehicle ? String(row.vehicle) : undefined,
-    balance: Number(row.balance ?? 0),
-    updatedAt: String(row.updated_at),
-  }))
-}
-
-export function listKhataTransactions(phone?: string, limit = 200): KhataTransactionRecord[] {
-  const rows = phone
-    ? (stmt('SELECT * FROM khata_transactions WHERE phone = ? ORDER BY at DESC LIMIT ?').all(normalizePhone10(phone), limit) as Row[])
-    : (stmt('SELECT * FROM khata_transactions ORDER BY at DESC LIMIT ?').all(limit) as Row[])
-  return rows.map((r) => ({
-    id: String(r.id),
-    phone: String(r.phone),
-    customerName: String(r.customer_name),
-    vehicle: r.vehicle ? String(r.vehicle) : undefined,
-    passId: r.pass_id ? String(r.pass_id) : undefined,
-    passToken: r.pass_token ? String(r.pass_token) : undefined,
-    type: r.type as KhataTransactionRecord['type'],
-    prevBalance: Number(r.prev_balance),
-    amountAdded: Number(r.amount_added),
-    amountUsed: Number(r.amount_used),
-    newBalance: Number(r.new_balance),
-    paymentMode: r.payment_mode ? String(r.payment_mode) : undefined,
-    description: String(r.description),
-    byName: r.by_name ? String(r.by_name) : undefined,
-    byUsername: r.by_username ? String(r.by_username) : undefined,
-    at: String(r.at),
-  }))
-}
-
-export function applyKhataTransaction(input: {
-  phone: string
-  customerName: string
-  vehicle?: string
-  passId?: string
-  passToken?: string
-  type: 'credit' | 'debit' | 'adjustment'
-  amountAdded?: number
-  amountUsed?: number
-  paymentMode?: string
-  description: string
-  byName?: string
-  byUsername?: string
-}): { balance: CustomerBalanceRecord; transaction: KhataTransactionRecord } {
-  const cleanPhone = normalizePhone10(input.phone)
-  if (cleanPhone.length < 10) throw new Error('Valid 10-digit phone number is required for advance balance')
-  const added = Math.max(0, Math.round((input.amountAdded ?? 0) * 100) / 100)
-  const used = Math.max(0, Math.round((input.amountUsed ?? 0) * 100) / 100)
-  const nowIso = new Date().toISOString()
-
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const existing = getCustomerBalance(cleanPhone)
-    const prevBalance = existing?.balance ?? 0
-    const newBalance = Math.round((prevBalance + added - used) * 100) / 100
-    if (newBalance < 0) {
-      throw new Error(`Insufficient advance balance (available: ₹${prevBalance}, requested: ₹${used})`)
-    }
-
-    stmt(
-      `INSERT INTO customer_balances (phone, name, vehicle, balance, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(phone) DO UPDATE SET
-         name = excluded.name,
-         vehicle = COALESCE(excluded.vehicle, customer_balances.vehicle),
-         balance = excluded.balance,
-         updated_at = excluded.updated_at`,
-    ).run(cleanPhone, input.customerName.trim(), input.vehicle ?? existing?.vehicle ?? null, newBalance, nowIso)
-
-    const txId = `kh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
-    stmt(
-      `INSERT INTO khata_transactions
-       (id, phone, customer_name, vehicle, pass_id, pass_token, type, prev_balance, amount_added, amount_used, new_balance, payment_mode, description, by_name, by_username, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      txId,
-      cleanPhone,
-      input.customerName.trim(),
-      input.vehicle ?? existing?.vehicle ?? null,
-      input.passId ?? null,
-      input.passToken ?? null,
-      input.type,
-      prevBalance,
-      added,
-      used,
-      newBalance,
-      input.paymentMode ?? null,
-      input.description,
-      input.byName ?? null,
-      input.byUsername ?? null,
-      nowIso,
-    )
-
-    db.exec('COMMIT')
-    return {
-      balance: {
-        phone: cleanPhone,
-        name: input.customerName.trim(),
-        vehicle: input.vehicle ?? existing?.vehicle,
-        balance: newBalance,
-        updatedAt: nowIso,
-      },
-      transaction: {
-        id: txId,
-        phone: cleanPhone,
-        customerName: input.customerName.trim(),
-        vehicle: input.vehicle ?? existing?.vehicle,
-        passId: input.passId,
-        passToken: input.passToken,
-        type: input.type,
-        prevBalance,
-        amountAdded: added,
-        amountUsed: used,
-        newBalance,
-        paymentMode: input.paymentMode,
-        description: input.description,
-        byName: input.byName,
-        byUsername: input.byUsername,
-        at: nowIso,
-      },
-    }
-  } catch (err) {
-    try { db.exec('ROLLBACK') } catch { /* ignore */ }
-    throw err
   }
 }
 

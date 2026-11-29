@@ -11,7 +11,7 @@ const TITLES: { match: RegExp; key: string }[] = [
   { match: /^\/admin\/passes$/, key: 'passes.title' },
   { match: /^\/admin\/reports$/, key: 'reports.title' },
   { match: /^\/admin\/employees$/, key: 'nav.employees' },
-  { match: /^\/admin\/logs$/, key: 'logs.title' },
+  { match: /^\/admin\/reminders$/, key: 'reminders.title' },
   { match: /^\/admin$/, key: 'nav.home' },
   { match: /^\/scan$/, key: 'scan.title' },
   { match: /^\/parked$/, key: 'parked.title' },
@@ -63,24 +63,30 @@ export function Header() {
         </div>
 
         {online ? (
-          <button
-            type="button"
-            onClick={() => (pendingCount > 0 ? void syncNow(true) : undefined)}
-            aria-label={pendingCount > 0 ? `${t('common.pendingSync')} ${pendingCount}` : t('common.online')}
-            className="flex min-h-[48px] items-center gap-1.5 rounded-full bg-[#DCFCE7] px-2.5 text-xs font-bold text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]"
-          >
-            {syncing ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span className="hidden xs:inline">{t('common.online')}</span>
-            {pendingCount > 0 && (
+          pendingCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => void syncNow(true)}
+              aria-label={`${t('common.pendingSync')} ${pendingCount}`}
+              className="flex min-h-[48px] items-center gap-1.5 rounded-full bg-[#DCFCE7] px-2.5 text-xs font-bold text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]"
+            >
+              {syncing ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden xs:inline">{t('common.online')}</span>
               <span className="rounded-full bg-[#15803D] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                 {pendingCount}
               </span>
-            )}
-          </button>
+            </button>
+          ) : (
+            <span className="flex min-h-[48px] items-center gap-1.5 rounded-full bg-[#DCFCE7] px-2.5 text-xs font-bold text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]">
+              <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">{t('common.online')}</span>
+              <span className="hidden xs:inline" aria-hidden="true">{t('common.online')}</span>
+            </span>
+          )
         ) : (
           <span className="flex min-h-[48px] items-center gap-1.5 rounded-full bg-[#FFEDD5] px-2.5 text-xs font-bold text-[#9A3412] dark:bg-[#F97316]/15 dark:text-[#FDBA74]">
             <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />

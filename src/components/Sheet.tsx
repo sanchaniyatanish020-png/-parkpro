@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useSettings } from '@/state/SettingsContext'
+
+const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
 
 interface SheetProps {
   open: boolean
@@ -26,20 +29,26 @@ export function Sheet({
   desktopFullscreen,
 }: SheetProps) {
   const panelRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
   const titleId = useId()
   const subtitleId = useId()
   const reduced = useReducedMotion()
+  const { t } = useSettings()
 
-  // Keep a stable ref to the latest onClose callback so useEffect does not re-run on parent re-renders
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) return
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
 
-    // Only focus the dialog container on initial open if an input inside is not already focused
+    const getFocusableElements = () =>
+      Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []).filter(
+        (element) => element.tabIndex >= 0 && element.getClientRects().length > 0,
+      )
+
     const timer = window.setTimeout(() => {
       if (!panelRef.current?.contains(document.activeElement)) {
         panelRef.current?.focus()
@@ -47,7 +56,35 @@ export function Sheet({
     }, 60)
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current()
+      if (event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const focusable = getFocusableElements()
+      if (!focusable.length) {
+        event.preventDefault()
+        panelRef.current?.focus()
+        return
+      }
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (!panelRef.current?.contains(active)) {
+        event.preventDefault()
+        const target = event.shiftKey ? last : first
+        target.focus()
+      } else if (event.shiftKey && (active === first || active === panelRef.current)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
 
@@ -55,6 +92,9 @@ export function Sheet({
       window.clearTimeout(timer)
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', onKeyDown)
+      const trigger = triggerRef.current
+      triggerRef.current = null
+      if (trigger?.isConnected) trigger.focus()
     }
   }, [open])
 
@@ -115,7 +155,7 @@ export function Sheet({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close"
+                aria-label={t('action.close')}
                 className="icon-btn -mr-1 border-transparent bg-navy-50 dark:bg-white/10"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
@@ -123,7 +163,8 @@ export function Sheet({
             </div>
             <div
               className={cn(
-                'min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6',
+                'min-h-0 flex-1 overflow-y-auto overscroll-contain px-5',
+                footer ? 'pb-6' : 'pb-[max(env(safe-area-inset-bottom),24px)]',
                 desktopFullscreen && 'lg:mx-auto lg:w-full lg:max-w-5xl lg:px-8 lg:pb-10',
               )}
             >

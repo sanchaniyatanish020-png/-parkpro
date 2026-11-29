@@ -47,7 +47,7 @@ export default function HistoryPage() {
   }
 
   return (
-    <PullToRefresh onRefresh={() => refresh()}>
+    <PullToRefresh onRefresh={async () => { await refresh() }}>
       <div className="px-page py-4 lg:mx-auto lg:max-w-3xl lg:py-7">
         <p className="text-sm text-navy-500 dark:text-navy-200">{t('history.subtitle')}</p>
 

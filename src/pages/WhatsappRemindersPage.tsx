@@ -25,14 +25,14 @@ import {
   getExpiryDaysRemaining,
   type WhatsappCustomerItem,
 } from '@/lib/whatsappReminders'
-import { formatDate, formatPlate } from '@/lib/utils'
+import { formatDate, formatPlate, planLabel } from '@/lib/utils'
 import type { ReminderRecord } from '@/types'
 
 type FilterTab = 'all' | 'expiring' | '3_days' | '1_day' | 'today' | 'expired'
 
 export default function WhatsappRemindersPage() {
   const { passes, reminders, ready, refresh } = useData()
-  const { settings, lang } = useSettings()
+  const { t, settings, lang } = useSettings()
   const { toast } = useToast()
 
   const [search, setSearch] = useState('')
@@ -168,7 +168,7 @@ export default function WhatsappRemindersPage() {
 
   const handleStartBulkSender = () => {
     if (selectedItemsToSend.length === 0) {
-      toast({ message: 'Please select at least one customer with a valid phone number', tone: 'error' })
+      toast({ message: t('whatsapp.selectValidCustomer'), tone: 'error' })
       return
     }
     setModalOpen(true)
@@ -176,7 +176,7 @@ export default function WhatsappRemindersPage() {
 
   const handleSingleQuickSend = (item: WhatsappCustomerItem) => {
     if (!item.waUrl) {
-      toast({ message: 'Invalid customer phone number', tone: 'error' })
+      toast({ message: t('whatsapp.invalidCustomerPhone'), tone: 'error' })
       return
     }
     window.open(item.waUrl, '_blank', 'noopener,noreferrer')
@@ -185,8 +185,8 @@ export default function WhatsappRemindersPage() {
   const handleRefresh = async () => {
     setRefreshing(true)
     try {
-      await refresh()
-      toast({ message: 'Refreshed pass and reminder data', tone: 'success' })
+      const refreshed = await refresh()
+      if (refreshed) toast({ message: t('whatsapp.refreshSuccess'), tone: 'success' })
     } finally {
       setRefreshing(false)
     }
@@ -202,11 +202,11 @@ export default function WhatsappRemindersPage() {
               <MessageCircle className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-navy-900 dark:text-white">
-                WhatsApp Expiry Reminders
-              </h1>
-              <p className="text-xs text-navy-500 dark:text-navy-300">
-                Send 100% free individual WhatsApp Click-to-Chat expiry reminders with pre-filled templates.
+              <h2 className="text-xl font-bold tracking-tight text-navy-900 dark:text-white">
+                {t('whatsapp.title')}
+              </h2>
+              <p className="mt-1 text-xs text-navy-600 dark:text-navy-300">
+                {t('whatsapp.subtitle')}
               </p>
             </div>
           </div>
@@ -218,18 +218,18 @@ export default function WhatsappRemindersPage() {
             onClick={handleRefresh}
             loading={refreshing}
             icon={RefreshCw}
-            className="h-10 px-3 text-xs"
+            className="min-h-[44px] px-3 text-xs"
           >
-            Refresh
+            {t('whatsapp.refresh')}
           </Button>
           <Button
             variant="primary"
             onClick={handleStartBulkSender}
             disabled={selectedItemsToSend.length === 0}
             icon={Send}
-            className="h-10 bg-[#25D366] text-white hover:bg-[#20ba59] active:bg-[#1da850]"
+            className="min-h-[44px] bg-[#25D366] text-white hover:bg-[#20ba59] active:bg-[#1da850]"
           >
-            Send WhatsApp Reminders ({selectedItemsToSend.length})
+            {t('whatsapp.sendCount', { n: selectedItemsToSend.length })}
           </Button>
         </div>
       </div>
@@ -238,46 +238,46 @@ export default function WhatsappRemindersPage() {
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:gap-4">
         {/* Total Expiring */}
         <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-navy-900">
-          <div className="flex items-center justify-between text-navy-500 dark:text-navy-400">
-            <span className="text-xs font-semibold uppercase tracking-wider">Expiring Passes</span>
+          <div className="flex items-center justify-between text-navy-600 dark:text-navy-300">
+            <span className="text-xs font-semibold uppercase tracking-wider">{t('whatsapp.expiringPasses')}</span>
             <Clock className="h-4 w-4 text-amber-500" />
           </div>
           <p className="mt-2 text-2xl font-bold text-navy-900 dark:text-white">{metrics.totalExpiring}</p>
-          <p className="mt-0.5 text-xs text-amber-600 dark:text-amber-400">
-            {metrics.todayCount} today · {metrics.tomorrowCount} tomorrow
+          <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
+            {metrics.todayCount} {t('common.today').toLowerCase()} · {metrics.tomorrowCount} {t('whatsapp.tomorrow').toLowerCase()}
           </p>
         </div>
 
         {/* Selected Customers */}
         <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-navy-900">
-          <div className="flex items-center justify-between text-navy-500 dark:text-navy-400">
-            <span className="text-xs font-semibold uppercase tracking-wider">Selected Customers</span>
+          <div className="flex items-center justify-between text-navy-600 dark:text-navy-300">
+            <span className="text-xs font-semibold uppercase tracking-wider">{t('whatsapp.selectedCustomers')}</span>
             <Users className="h-4 w-4 text-blue-500" />
           </div>
           <p className="mt-2 text-2xl font-bold text-navy-900 dark:text-white">{selectedPassIds.size}</p>
           <p className="mt-0.5 text-xs text-navy-500 dark:text-navy-400">
-            of {filteredCustomers.length} in current view
+            {t('whatsapp.currentView', { n: filteredCustomers.length })}
           </p>
         </div>
 
         {/* Reminders Sent (Confirmed) */}
         <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-navy-900">
-          <div className="flex items-center justify-between text-navy-500 dark:text-navy-400">
-            <span className="text-xs font-semibold uppercase tracking-wider">Confirmed Sent</span>
+          <div className="flex items-center justify-between text-navy-600 dark:text-navy-300">
+            <span className="text-xs font-semibold uppercase tracking-wider">{t('whatsapp.confirmedSent')}</span>
             <CheckCircle2 className="h-4 w-4 text-[#16A34A]" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-[#16A34A]">{metrics.sentCount}</p>
-          <p className="mt-0.5 text-xs text-navy-500 dark:text-navy-400">Admin-confirmed</p>
+          <p className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{metrics.sentCount}</p>
+          <p className="mt-0.5 text-xs text-navy-600 dark:text-navy-300">{t('whatsapp.adminConfirmed')}</p>
         </div>
 
         {/* Pending Reminders */}
         <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-navy-900">
-          <div className="flex items-center justify-between text-navy-500 dark:text-navy-400">
-            <span className="text-xs font-semibold uppercase tracking-wider">Pending Reminders</span>
+          <div className="flex items-center justify-between text-navy-600 dark:text-navy-300">
+            <span className="text-xs font-semibold uppercase tracking-wider">{t('whatsapp.pendingReminders')}</span>
             <ShieldAlert className="h-4 w-4 text-navy-400" />
           </div>
           <p className="mt-2 text-2xl font-bold text-navy-900 dark:text-white">{metrics.pendingCount}</p>
-          <p className="mt-0.5 text-xs text-navy-500 dark:text-navy-400">Awaiting contact</p>
+          <p className="mt-0.5 text-xs text-navy-600 dark:text-navy-300">{t('whatsapp.awaitingContact')}</p>
         </div>
       </div>
 
@@ -286,19 +286,22 @@ export default function WhatsappRemindersPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           {/* Search Box */}
           <div className="relative flex-1">
+            <label htmlFor="reminder-search" className="sr-only">{t('whatsapp.searchPlaceholder')}</label>
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
             <input
+              id="reminder-search"
               type="text"
-              placeholder="Search by customer name, vehicle, or phone..."
+              placeholder={t('whatsapp.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-navy-200 bg-white py-2 pl-10 pr-10 text-sm text-navy-900 placeholder:text-navy-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-white/5 dark:text-white"
+              className="w-full rounded-xl border border-navy-200 bg-white py-2.5 pl-10 pr-12 text-base text-navy-900 placeholder:text-navy-500 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-white/5 dark:text-white"
             />
             {search && (
               <button
                 type="button"
+                aria-label={t('whatsapp.clearSearch')}
                 onClick={() => setSearch('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-600"
+                className="absolute right-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl text-navy-500 hover:text-navy-700 dark:text-navy-300"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -307,13 +310,13 @@ export default function WhatsappRemindersPage() {
 
           {/* Quick Selection Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" onClick={toggleSelectAll} className="h-9 px-3 text-xs">
+            <Button variant="ghost" onClick={toggleSelectAll} className="min-h-[44px] px-3 text-xs">
               {selectedPassIds.size === filteredCustomers.length && filteredCustomers.length > 0
-                ? 'Deselect All'
-                : 'Select All'}
+                ? t('whatsapp.deselectAll')
+                : t('whatsapp.selectAll')}
             </Button>
-            <Button variant="ghost" onClick={selectOnlyExpiring} className="h-9 px-3 text-xs">
-              Select Only Expiring
+            <Button variant="ghost" onClick={selectOnlyExpiring} className="min-h-[44px] px-3 text-xs">
+              {t('whatsapp.selectExpiring')}
             </Button>
           </div>
         </div>
@@ -321,12 +324,12 @@ export default function WhatsappRemindersPage() {
         {/* Tab Filters */}
         <div className="flex flex-wrap items-center gap-2 border-t border-navy-100 pt-3 dark:border-white/10">
           {[
-            { id: 'all', label: `All (${allEligibleCustomers.length})` },
-            { id: 'expiring', label: `All Expiring (${metrics.totalExpiring})` },
-            { id: 'today', label: `Today (${metrics.todayCount})` },
-            { id: '1_day', label: `Tomorrow (${metrics.tomorrowCount})` },
-            { id: '3_days', label: 'In 3 Days' },
-            { id: 'expired', label: `Expired (${metrics.totalExpired})` },
+            { id: 'all', label: t('whatsapp.filterAll', { n: allEligibleCustomers.length }) },
+            { id: 'expiring', label: t('whatsapp.filterExpiring', { n: metrics.totalExpiring }) },
+            { id: 'today', label: `${t('common.today')} (${metrics.todayCount})` },
+            { id: '1_day', label: t('whatsapp.filterTomorrow', { n: metrics.tomorrowCount }) },
+            { id: '3_days', label: t('whatsapp.filter3Days') },
+            { id: 'expired', label: t('whatsapp.filterExpired', { n: metrics.totalExpired }) },
           ].map((tab) => {
             const active = activeTab === tab.id
             return (
@@ -334,7 +337,8 @@ export default function WhatsappRemindersPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as FilterTab)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                aria-pressed={active}
+                className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-navy-900 text-white dark:bg-white dark:text-navy-900'
                     : 'bg-navy-50 text-navy-600 hover:bg-navy-100 dark:bg-white/5 dark:text-navy-300 dark:hover:bg-white/10'
@@ -357,32 +361,93 @@ export default function WhatsappRemindersPage() {
           <div className="p-8">
             <EmptyState
               icon={CheckCircle2}
-              title="No Customers Due for Reminders"
-              body="No parking passes matched your active filter or search criteria."
+              title={t('whatsapp.emptyTitle')}
+              body={t('whatsapp.emptyBody')}
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            <div className="divide-y divide-navy-100 dark:divide-white/10 lg:hidden">
+              {filteredCustomers.map((item) => {
+                const pass = item.pass
+                const selected = selectedPassIds.has(pass.id)
+                const reminderKey = `${pass.id}__${pass.endDate}__${item.windowType}`
+                const lastReminder = reminderStatusMap.get(reminderKey)
+                return (
+                  <div key={pass.id} className={`p-4 ${selected ? 'bg-blue-50/40 dark:bg-blue-500/[0.06]' : ''}`}>
+                    <label className="flex min-h-[44px] cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        aria-label={t('whatsapp.selectCustomer', { name: pass.name })}
+                        checked={selected}
+                        onChange={() => toggleSelectOne(pass.id)}
+                        className="h-5 w-5 rounded border-navy-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <Avatar name={pass.name} photo={pass.photo} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-navy-900 dark:text-white">{pass.name}</span>
+                        <span className="block font-mono text-xs text-navy-600 dark:text-navy-300">
+                          {item.phoneValid ? `+${item.formattedPhone}` : t('whatsapp.invalidPhone', { phone: pass.phone || '—' })}
+                        </span>
+                      </span>
+                    </label>
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-xl bg-navy-50 p-2.5 dark:bg-white/5">
+                        <span className="block text-navy-500 dark:text-navy-300">{t('common.vehicle')}</span>
+                        <span className="mt-0.5 block font-mono font-semibold text-navy-800 dark:text-navy-100">{formatPlate(pass.vehicle)}</span>
+                      </div>
+                      <div className="rounded-xl bg-navy-50 p-2.5 dark:bg-white/5">
+                        <span className="block text-navy-500 dark:text-navy-300">{t('whatsapp.expiry')}</span>
+                        <span className="mt-0.5 block font-semibold text-navy-800 dark:text-navy-100">{formatDate(pass.endDate, lang)}</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      {lastReminder?.status === 'sent' ? (
+                        <Badge tone="success">{t('reminders.sent')}</Badge>
+                      ) : lastReminder?.status === 'opened' ? (
+                        <Badge tone="amber">{t('whatsapp.opened')}</Badge>
+                      ) : lastReminder?.status === 'skipped' ? (
+                        <Badge tone="neutral">{t('whatsapp.skipped')}</Badge>
+                      ) : item.windowType === 'expired' ? (
+                        <Badge tone="danger">{t('status.expired')}</Badge>
+                      ) : (
+                        <Badge tone="warning">{item.windowType === 'today' ? t('common.today') : t('whatsapp.daysLeft', { n: item.daysRemaining })}</Badge>
+                      )}
+                      <Button
+                        variant="ghost"
+                        onClick={() => handleSingleQuickSend(item)}
+                        disabled={!item.phoneValid}
+                        icon={MessageCircle}
+                        className="min-h-[44px] px-3 text-xs text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
+                      >
+                        {t('whatsapp.chat')}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="hidden overflow-x-auto lg:block" tabIndex={0} aria-label={t('whatsapp.tableLabel')}>
             <table className="w-full min-w-[800px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-navy-100 bg-navy-50/70 text-[11px] font-bold uppercase tracking-wider text-navy-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-300">
                   <th className="w-12 px-4 py-3 text-center">
                     <input
                       type="checkbox"
-                      aria-label="Select all customers"
+                      aria-label={t('whatsapp.selectAllCustomers')}
                       checked={selectedPassIds.size === filteredCustomers.length && filteredCustomers.length > 0}
                       onChange={toggleSelectAll}
                       className="h-4 w-4 rounded border-navy-300 text-blue-600 focus:ring-blue-500"
                     />
                   </th>
-                  <th className="px-4 py-3">Customer Name</th>
-                  <th className="px-4 py-3">WhatsApp Number</th>
-                  <th className="px-4 py-3">Vehicle Number</th>
-                  <th className="px-4 py-3">Pass Type</th>
-                  <th className="px-4 py-3">Expiry Date</th>
-                  <th className="px-4 py-3 text-center">Days Remaining</th>
-                  <th className="px-4 py-3 text-center">Status</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-4 py-3">{t('whatsapp.customerName')}</th>
+                  <th className="px-4 py-3">{t('whatsapp.whatsappNumber')}</th>
+                  <th className="px-4 py-3">{t('whatsapp.vehicleNumber')}</th>
+                  <th className="px-4 py-3">{t('whatsapp.passType')}</th>
+                  <th className="px-4 py-3">{t('whatsapp.expiryDate')}</th>
+                  <th className="px-4 py-3 text-center">{t('whatsapp.daysRemaining')}</th>
+                  <th className="px-4 py-3 text-center">{t('common.status')}</th>
+                  <th className="px-4 py-3 text-right">{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-navy-100 dark:divide-white/10">
@@ -403,7 +468,7 @@ export default function WhatsappRemindersPage() {
                       <td className="px-4 py-3 text-center">
                         <input
                           type="checkbox"
-                          aria-label={`Select ${pass.name}`}
+                          aria-label={t('whatsapp.selectCustomer', { name: pass.name })}
                           checked={selected}
                           onChange={() => toggleSelectOne(pass.id)}
                           className="h-4 w-4 rounded border-navy-300 text-blue-600 focus:ring-blue-500"
@@ -425,7 +490,7 @@ export default function WhatsappRemindersPage() {
                         ) : (
                           <span className="inline-flex items-center gap-1 text-red-500">
                             <AlertTriangle className="h-3.5 w-3.5" />
-                            Invalid ({pass.phone || 'Missing'})
+                            {t('whatsapp.invalidPhone', { phone: pass.phone || '—' })}
                           </span>
                         )}
                       </td>
@@ -438,7 +503,7 @@ export default function WhatsappRemindersPage() {
                       {/* Pass Type */}
                       <td className="px-4 py-3 uppercase text-navy-600 dark:text-navy-300">
                         <span className="rounded-md bg-navy-100 px-2 py-0.5 text-[10px] font-bold dark:bg-white/10">
-                          {pass.plan}
+                          {planLabel(pass.plan, t)}
                         </span>
                       </td>
 
@@ -450,13 +515,13 @@ export default function WhatsappRemindersPage() {
                       {/* Days Remaining Badge */}
                       <td className="px-4 py-3 text-center">
                         {item.windowType === 'expired' ? (
-                          <Badge tone="danger">Expired ({Math.abs(item.daysRemaining)}d ago)</Badge>
+                          <Badge tone="danger">{t('whatsapp.expiredAgo', { n: Math.abs(item.daysRemaining) })}</Badge>
                         ) : item.windowType === 'today' ? (
-                          <Badge tone="amber">Expiring Today</Badge>
+                          <Badge tone="amber">{t('whatsapp.expiringToday')}</Badge>
                         ) : item.windowType === '1_day' ? (
-                          <Badge tone="warning">1 Day (Tomorrow)</Badge>
+                          <Badge tone="warning">{t('whatsapp.oneDayTomorrow')}</Badge>
                         ) : (
-                          <Badge tone="neutral">{item.daysRemaining} Days Left</Badge>
+                          <Badge tone="neutral">{t('whatsapp.daysLeft', { n: item.daysRemaining })}</Badge>
                         )}
                       </td>
 
@@ -464,19 +529,19 @@ export default function WhatsappRemindersPage() {
                       <td className="px-4 py-3 text-center">
                         {lastReminder?.status === 'sent' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
-                            <Check className="h-3 w-3" /> Sent
+                            <Check className="h-3 w-3" /> {t('reminders.sent')}
                           </span>
                         ) : lastReminder?.status === 'opened' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-                            Opened
+                            {t('whatsapp.opened')}
                           </span>
                         ) : lastReminder?.status === 'skipped' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-navy-100 px-2.5 py-0.5 text-[11px] font-semibold text-navy-600 dark:bg-white/10 dark:text-navy-300">
-                            Skipped
+                            {t('whatsapp.skipped')}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-navy-50 px-2.5 py-0.5 text-[11px] font-semibold text-navy-400 dark:bg-white/5">
-                            Pending
+                            {t('common.pending')}
                           </span>
                         )}
                       </td>
@@ -488,9 +553,9 @@ export default function WhatsappRemindersPage() {
                           onClick={() => handleSingleQuickSend(item)}
                           disabled={!item.phoneValid}
                           icon={MessageCircle}
-                          className="h-8 px-2.5 text-xs text-[#16A34A] hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
+                          className="min-h-[44px] px-2.5 text-xs text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
                         >
-                          Chat
+                          {t('whatsapp.chat')}
                         </Button>
                       </td>
                     </tr>
@@ -499,6 +564,7 @@ export default function WhatsappRemindersPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

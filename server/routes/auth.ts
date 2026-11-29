@@ -3,6 +3,7 @@ import { authenticate, hashPassword, issueToken, publicUser, requirePermission, 
 import { env } from '../env'
 import {
   findUserByUsername,
+  clearLoginFailures,
   getLoginLockout,
   getLoginSecuritySummary,
   recordEmployeeLogin,
@@ -41,13 +42,38 @@ function recordFailure(key: string): void {
   entry.count += 1
 }
 
+function credential(value: unknown, field: string, min = 1): string {
+  if (typeof value !== 'string') fail(400, `${field} must be text`)
+  if (value.length < min) fail(400, `${field} is too short`)
+  if (value.length > 128) fail(400, `${field} is too long (max 128)`)
+  return value
+}
+
+function unlockedAccountKey(user: { username: string }): string {
+  const accountKey = user.username.toLowerCase()
+  const lock = getLoginLockout(accountKey)
+  if (lock?.lockedUntil) {
+    const remainingMs = new Date(lock.lockedUntil).getTime() - Date.now()
+    if (remainingMs > 0) {
+      fail(423, 'Your account is temporarily locked. Please try again after 15 minutes.')
+    }
+  }
+  return accountKey
+}
+
+function recordCredentialFailure(req: Request, user: { username: string; id: string }, key: string) {
+  recordFailure(key)
+  return recordLoginFailure(user.username.toLowerCase(), user.username, user.id, req.ip ?? 'unknown')
+}
+
 router.post('/login', (req, res) => {
   const key = guard(req)
   const body = asObject(req.body)
   const username = str(body.username, 'Username', { max: 64 })
-  const password = str(body.password, 'Password', { max: 128 })
+  const password = credential(body.password, 'Password')
+  const user = findUserByUsername(username)
+  const accountKey = user?.username.toLowerCase() ?? username.trim().toLowerCase()
 
-  const accountKey = username.trim().toLowerCase()
   const existingLock = getLoginLockout(accountKey)
   if (existingLock?.lockedUntil) {
     const remainingMs = new Date(existingLock.lockedUntil).getTime() - Date.now()
@@ -61,7 +87,6 @@ router.post('/login', (req, res) => {
     }
   }
 
-  const user = findUserByUsername(username)
   if (!user || !verifyPassword(password, user.passwordHash)) {
     recordFailure(key)
     const { failedCount, lockedUntil } = recordLoginFailure(accountKey, username.trim(), user?.id, key)
@@ -112,15 +137,39 @@ router.get('/me', authenticate, (req, res) => {
   res.json({ user: req.user })
 })
 
-router.post('/password', authenticate, (req, res) => {
+router.post('/unlock', authenticate, (req, res) => {
+  const key = guard(req)
   const body = asObject(req.body)
-  const current = str(body.currentPassword, 'Current password', { max: 128 })
-  const next = str(body.newPassword, 'New password', { min: 8, max: 128 })
-
+  const current = credential(body.password, 'Password')
   const user = findUserByUsername(req.user!.username)
-  if (!user || !verifyPassword(current, user.passwordHash)) {
+  if (!user) fail(401, 'Account not found')
+  const accountKey = unlockedAccountKey(user)
+  if (!verifyPassword(current, user.passwordHash)) {
+    const failure = recordCredentialFailure(req, user, key)
+    if (failure.lockedUntil) fail(423, 'Your account is temporarily locked for 15 minutes.')
     fail(400, 'Current password is incorrect')
   }
+  attempts.delete(key)
+  clearLoginFailures(accountKey)
+  res.json({ ok: true })
+})
+
+router.post('/password', authenticate, (req, res) => {
+  const key = guard(req)
+  const body = asObject(req.body)
+  const current = credential(body.currentPassword, 'Current password')
+  const next = credential(body.newPassword, 'New password', 8)
+
+  const user = findUserByUsername(req.user!.username)
+  if (!user) fail(401, 'Account not found')
+  const accountKey = unlockedAccountKey(user)
+  if (!verifyPassword(current, user.passwordHash)) {
+    const failure = recordCredentialFailure(req, user, key)
+    if (failure.lockedUntil) fail(423, 'Your account is temporarily locked for 15 minutes.')
+    fail(400, 'Current password is incorrect')
+  }
+  attempts.delete(key)
+  clearLoginFailures(accountKey)
   updateUserPassword(user.id, hashPassword(next))
   res.json({ ok: true })
 })

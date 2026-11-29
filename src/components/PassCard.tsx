@@ -27,7 +27,7 @@ export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName: strin
         <div className="relative flex flex-1 flex-col justify-between p-4">
           <div className="flex items-center justify-between">
             <Logo size={22} invert showWordmark wordmarkClass="text-white text-sm" />
-            <span className="rounded-full bg-gradient-to-r from-[#1868FE] to-[#2B7BFF] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.14em] text-white shadow-sm">
+            <span className="rounded-full bg-gradient-to-r from-[#1868FE] to-[#2B7BFF] px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white shadow-sm">
               {t('passes.topass')}
             </span>
           </div>
@@ -35,19 +35,19 @@ export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName: strin
           <div className="my-auto flex items-center justify-between gap-3 py-1">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div>
-                <p className="text-[8px] font-bold uppercase tracking-[0.16em] text-navy-300">{t('passes.customer')}</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-navy-300">{t('passes.customer')}</p>
                 <p className="truncate font-display text-sm font-semibold leading-tight text-white">{pass.name}</p>
               </div>
               <div className="flex items-center gap-1.5">
                 <p className="truncate font-mono text-base font-bold tracking-wider text-[#38BDF8]">
                   {formatPlate(pass.vehicle)}
                 </p>
-                <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold capitalize text-navy-100">
+                <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold capitalize text-navy-100">
                   {pass.vehicleType}
                 </span>
               </div>
               <div>
-                <p className="text-[8px] font-bold uppercase tracking-[0.16em] text-navy-300">{t('passes.phone')}</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-navy-300">{t('passes.phone')}</p>
                 <p className="font-mono text-xs font-semibold text-white">{pass.phone}</p>
               </div>
             </div>
@@ -56,11 +56,11 @@ export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName: strin
               <div className="h-[72px] w-[72px] overflow-hidden rounded-lg bg-white">
                 <QrImage value={pass.token} size={240} />
               </div>
-              <p className="mt-1 font-mono text-[9px] font-bold tracking-wider text-navy-900">{pass.token}</p>
+              <p className="mt-1 font-mono text-[11px] font-bold tracking-wider text-navy-900">{pass.token}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 text-[10px] font-medium text-navy-200">
+          <div className="flex items-center gap-1 text-[11px] font-medium text-navy-200">
             <MapPin className="h-3 w-3 shrink-0 text-[#38BDF8]" aria-hidden="true" />
             <span className="truncate">{siteName}</span>
           </div>

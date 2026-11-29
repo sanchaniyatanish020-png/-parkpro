@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   CalendarOff,
   Check,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { PullToRefresh } from '@/components/PullToRefresh'
 import { Sheet } from '@/components/Sheet'
-import { Avatar, Badge, Button, EmptyState, SelectInput, TextInput } from '@/components/ui'
+import { Avatar, Badge, Button, EmptyState, TextInput } from '@/components/ui'
 import {
   api,
   ApiError,
@@ -75,6 +75,9 @@ export default function EmployeesPage() {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [details, setDetails] = useState<EmployeeDetailsResponse | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const detailRequestRef = useRef(0)
+  const detailIdRef = useRef<string | null>(null)
   const [salaryDraft, setSalaryDraft] = useState('')
   const [savingSalary, setSavingSalary] = useState(false)
 
@@ -109,28 +112,61 @@ export default function EmployeesPage() {
 
   const loadDetails = useCallback(
     async (id: string, targetMonth = month) => {
+      if (detailIdRef.current !== id) return
+      const requestVersion = ++detailRequestRef.current
       setDetailLoading(true)
+      setDetailError(null)
       try {
         const res = await api.getEmployeeDetails(id, targetMonth)
+        if (requestVersion !== detailRequestRef.current || detailIdRef.current !== id) return
         setDetails(res)
         setSalaryDraft(String(res.employee.monthlySalary ?? 0))
       } catch (error) {
-        toast({
-          message: error instanceof ApiError ? error.message : 'Could not load employee details',
-          tone: 'error',
-        })
+        if (requestVersion !== detailRequestRef.current || detailIdRef.current !== id) return
+        const message = error instanceof ApiError ? error.message : 'Could not load employee details'
+        setDetailError(message)
+        toast({ message, tone: 'error' })
       } finally {
-        setDetailLoading(false)
+        if (requestVersion === detailRequestRef.current && detailIdRef.current === id) {
+          setDetailLoading(false)
+        }
       }
     },
     [month, toast],
   )
 
   useEffect(() => {
-    if (detailId) {
-      void loadDetails(detailId, month)
+    if (!detailId) {
+      detailIdRef.current = null
+      setDetails(null)
+      setDetailError(null)
+      setDetailLoading(false)
+      return
+    }
+    detailIdRef.current = detailId
+    void loadDetails(detailId, month)
+    return () => {
+      detailRequestRef.current += 1
     }
   }, [detailId, month, loadDetails])
+
+  const openEmployeeDetails = (id: string) => {
+    detailRequestRef.current += 1
+    detailIdRef.current = id
+    setDetailId(id)
+    setDetails(null)
+    setDetailError(null)
+    setDetailLoading(true)
+  }
+
+  const closeEmployeeDetails = () => {
+    detailRequestRef.current += 1
+    detailIdRef.current = null
+    setDetailId(null)
+    setDetails(null)
+    setDetailError(null)
+    setDetailLoading(false)
+  }
 
   const filteredStaff = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -171,7 +207,7 @@ export default function EmployeesPage() {
         monthlySalary: salary,
         permissions: newPerms,
       })
-      toast({ message: t('staff.added'), tone: 'success' })
+      toast({ message: t('settings.staffAdded', { name: newName.trim() }), tone: 'success' })
       setAddOpen(false)
       setNewName('')
       setNewUsername('')
@@ -200,7 +236,9 @@ export default function EmployeesPage() {
         setDetails((prev) => (prev ? { ...prev, employee: { ...prev.employee, active: res.staff.active } } : prev))
       }
       toast({
-        message: res.staff.active ? t('staff.enabledMsg') : t('staff.disabledMsg'),
+        message: res.staff.active
+          ? t('settings.staffEnabledToast', { name: member.name })
+          : t('settings.staffDisabledToast', { name: member.name }),
         tone: 'success',
       })
     } catch (error) {
@@ -321,7 +359,7 @@ export default function EmployeesPage() {
             variant="primary"
             icon={UserPlus}
             onClick={() => setAddOpen(true)}
-            className="min-h-[42px] px-4 text-sm"
+            className="min-h-[44px] px-4 text-sm"
           >
             {t('emp.add')}
           </Button>
@@ -335,8 +373,9 @@ export default function EmployeesPage() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`${t('common.search')}...`}
-                className="h-11 w-full rounded-xl border border-navy-200 bg-white pl-10 pr-3 text-sm text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                placeholder={`${t('action.search')}...`}
+                aria-label={`${t('action.search')}...`}
+                className="h-11 w-full rounded-xl border border-navy-200 bg-white pl-10 pr-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -345,7 +384,7 @@ export default function EmployeesPage() {
                 type="month"
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="h-11 w-full rounded-xl border border-navy-200 bg-white px-3 text-sm font-medium text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                className="h-11 w-full rounded-xl border border-navy-200 bg-white px-3 text-base font-medium text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
               />
             </label>
           </div>
@@ -416,7 +455,7 @@ export default function EmployeesPage() {
                       variant="primary"
                       icon={Check}
                       onClick={() => void handleReviewLeave(reqItem.userId, reqItem.id, 'approved')}
-                      className="min-h-[36px] px-3 py-1.5 text-xs"
+                      className="min-h-[44px] px-3 py-1.5 text-xs"
                     >
                       {t('emp.approve')}
                     </Button>
@@ -424,7 +463,7 @@ export default function EmployeesPage() {
                       variant="ghost"
                       icon={X}
                       onClick={() => void handleReviewLeave(reqItem.userId, reqItem.id, 'rejected')}
-                      className="min-h-[36px] px-3 py-1.5 text-xs text-rose-600 dark:text-rose-400"
+                      className="min-h-[44px] px-3 py-1.5 text-xs text-rose-600 dark:text-rose-400"
                     >
                       {t('emp.reject')}
                     </Button>
@@ -444,20 +483,25 @@ export default function EmployeesPage() {
           </div>
 
           {loading ? (
-            <p className="py-10 text-center text-sm text-navy-400 dark:text-navy-300">{t('common.loading')}</p>
+            <p className="py-10 text-center text-sm text-navy-500 dark:text-navy-300">{t('common.loading')}</p>
           ) : filteredStaff.length === 0 ? (
             <EmptyState
               icon={Users}
               title={t('emp.noEmployees')}
               body={t('emp.subtitle')}
               action={
-                <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)} className="min-h-[40px] px-4 text-sm">
+                <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)} className="min-h-[44px] px-4 text-sm">
                   {t('emp.add')}
                 </Button>
               }
             />
           ) : (
-            <div className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 dark:border-white/10">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={`${t('emp.title')} · ${t('reports.matchingRecords', { n: filteredStaff.length })}`}
+              className="mt-3 overflow-x-auto rounded-2xl border border-navy-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] dark:border-white/10"
+            >
               <table className="w-full min-w-[920px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-navy-100 bg-navy-50/70 text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-300">
@@ -482,8 +526,8 @@ export default function EmployeesPage() {
                         <td className="px-3.5 py-2.5">
                           <button
                             type="button"
-                            onClick={() => setDetailId(member.id)}
-                            className="flex items-center gap-2.5 text-left"
+                            onClick={() => openEmployeeDetails(member.id)}
+                            className="flex min-h-[44px] items-center gap-2.5 text-left"
                           >
                             <Avatar name={member.name} size="sm" />
                             <div className="min-w-0">
@@ -497,7 +541,7 @@ export default function EmployeesPage() {
                         <td className="whitespace-nowrap px-3 py-2.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge tone={member.active ? 'success' : 'danger'}>
-                              {member.active ? t('staff.active') : t('staff.disabled')}
+                              {member.active ? t('settings.staffActive') : t('settings.staffDisabled')}
                             </Badge>
                             {ms?.isOnline && <Badge tone="amber">{t('emp.onlineNow')}</Badge>}
                           </div>
@@ -522,7 +566,7 @@ export default function EmployeesPage() {
                               </p>
                             </div>
                           ) : (
-                            <span className="text-navy-400">—</span>
+                            <span className="text-navy-500">—</span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-semibold text-navy-800 dark:text-navy-100">
@@ -546,8 +590,8 @@ export default function EmployeesPage() {
                             <Button
                               variant="ghost"
                               icon={Eye}
-                              onClick={() => setDetailId(member.id)}
-                              className="min-h-[36px] px-3 py-1.5 text-xs"
+                              onClick={() => openEmployeeDetails(member.id)}
+                              className="min-h-[44px] px-3 py-1.5 text-xs"
                             >
                               {t('common.details')}
                             </Button>
@@ -559,9 +603,9 @@ export default function EmployeesPage() {
                                   setRightsMember(member)
                                   setRightsDraft({ ...member.permissions })
                                 }}
-                                className="min-h-[36px] px-3 py-1.5 text-xs"
+                                className="min-h-[44px] px-3 py-1.5 text-xs"
                               >
-                                {t('staff.rights')}
+                                {t('settings.rights')}
                               </Button>
                             )}
                             {role === 'owner' && (
@@ -569,14 +613,14 @@ export default function EmployeesPage() {
                                 variant="quiet"
                                 disabled={busyId === member.id}
                                 onClick={() => void handleToggleActive(member)}
-                                className="min-h-[36px] px-3 py-1.5 text-xs"
+                                className="min-h-[44px] px-3 py-1.5 text-xs"
                               >
                                 {member.active ? (
                                   <UserX className="h-3.5 w-3.5 text-rose-500" aria-hidden="true" />
                                 ) : (
-                                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                                  <UserCheck className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
                                 )}
-                                {member.active ? t('staff.disable') : t('staff.enable')}
+                                {member.active ? t('settings.disableStaff') : t('settings.enableStaff')}
                               </Button>
                             )}
                           </div>
@@ -595,21 +639,21 @@ export default function EmployeesPage() {
       <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t('emp.add')}>
         <form onSubmit={handleCreateEmployee} className="space-y-4">
           <TextInput
-            label={t('staff.fullName')}
+            label={t('settings.staffName')}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="e.g. Arjun Rathod"
             required
           />
           <TextInput
-            label={t('staff.username')}
+            label={t('settings.staffUsername')}
             value={newUsername}
             onChange={(e) => setNewUsername(e.target.value)}
             placeholder="e.g. arjun"
             required
           />
           <TextInput
-            label={t('staff.password')}
+            label={t('settings.staffPassword')}
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
@@ -629,13 +673,13 @@ export default function EmployeesPage() {
 
           <div className="rounded-2xl border border-navy-100 p-3 dark:border-white/10">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-navy-500 dark:text-navy-300">
-              {t('staff.rightsTitle')}
+              {t('settings.rightsTitle')}
             </p>
             <div className="grid grid-cols-2 gap-2">
               {PERMISSION_ITEMS.map((item) => (
                 <label
                   key={item.key}
-                  className="flex cursor-pointer items-center gap-2 rounded-xl bg-navy-50/70 px-2.5 py-2 text-xs font-medium text-navy-800 dark:bg-white/[0.04] dark:text-navy-100"
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-navy-50/70 px-2.5 py-2 text-xs font-medium text-navy-800 dark:bg-white/[0.04] dark:text-navy-100"
                 >
                   <input
                     type="checkbox"
@@ -651,7 +695,7 @@ export default function EmployeesPage() {
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setAddOpen(false)}>
-              {t('common.cancel')}
+              {t('action.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={creating}>
               {creating ? t('common.loading') : t('emp.add')}
@@ -663,17 +707,40 @@ export default function EmployeesPage() {
       {/* Employee detail & payroll fullscreen sheet */}
       <Sheet
         open={Boolean(detailId)}
-        onClose={() => {
-          setDetailId(null)
-          setDetails(null)
-        }}
+        onClose={closeEmployeeDetails}
         title={details ? `${details.employee.name} (@${details.employee.username})` : t('emp.detailsTitle')}
         desktopFullscreen
       >
-        {detailLoading || !details ? (
-          <p className="py-12 text-center text-sm text-navy-400 dark:text-navy-300">{t('common.loading')}</p>
+        {detailLoading && !details ? (
+          <p className="py-12 text-center text-sm text-navy-500 dark:text-navy-300">{t('common.loading')}</p>
         ) : (
-          <div className="space-y-5">
+          <>
+            {(detailError || (detailLoading && details)) && (
+              <div
+                role={detailError ? 'alert' : 'status'}
+                className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-navy-200 bg-navy-50/70 px-3.5 py-3 text-sm text-navy-700 dark:border-white/15 dark:bg-white/5 dark:text-navy-200"
+              >
+                <div>
+                  <p className="font-semibold">{detailError ?? t('common.loading')}</p>
+                  {details && (
+                    <p className="mt-0.5 text-xs text-navy-500 dark:text-navy-300">
+                      {detailError ? t('emp.staleDetails') : t('emp.refreshingDetails')}
+                    </p>
+                  )}
+                </div>
+                {detailError && detailId && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => void loadDetails(detailId, month)}
+                    className="min-h-[44px] px-3 text-xs"
+                  >
+                    {t('action.retry')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {details ? (
+          <div className="space-y-5" aria-busy={detailLoading}>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-navy-100 bg-navy-50/60 p-4 dark:border-white/10 dark:bg-white/[0.03]">
               <div className="flex items-center gap-3">
                 <Avatar name={details.employee.name} size="md" />
@@ -681,13 +748,15 @@ export default function EmployeesPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-bold text-navy-900 dark:text-white">{details.employee.name}</h3>
                     <Badge tone={details.employee.active ? 'success' : 'danger'}>
-                      {details.employee.active ? t('staff.active') : t('staff.disabled')}
+                      {details.employee.active ? t('settings.staffActive') : t('settings.staffDisabled')}
                     </Badge>
                     {details.summary.isOnline && <Badge tone="amber">{t('emp.onlineNow')}</Badge>}
                   </div>
                   <p className="font-mono text-xs text-navy-500 dark:text-navy-300">
-                    @{details.employee.username} · {formatMoney(details.employee.monthlySalary, lang)} −{' '}
-                    {formatMoney(details.summary.leaveDeduction, lang)} ({details.summary.totalLeaves}d) ={' '}
+                    @{details.employee.username} · {details.summary.totalHours} h × ₹
+                    {details.summary.hourlyRate ??
+                      Math.round(((details.employee.monthlySalary ?? 0) / (details.summary.daysInMonth * 8)) * 100) / 100}
+                    /h ={' '}
                     <span className="font-bold text-navy-900 dark:text-white">
                       {formatMoney(details.summary.calculatedSalary, lang)}
                     </span>
@@ -706,10 +775,10 @@ export default function EmployeesPage() {
                     step="1"
                     value={salaryDraft}
                     onChange={(e) => setSalaryDraft(e.target.value)}
-                    className="h-10 w-36 rounded-xl border border-navy-200 bg-white px-3 font-mono text-sm font-semibold text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                    className="h-11 w-36 rounded-xl border border-navy-200 bg-white px-3 font-mono text-base font-semibold text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
                   />
                 </label>
-                <Button type="submit" variant="primary" disabled={savingSalary} className="min-h-[40px] px-4 text-sm">
+                <Button type="submit" variant="primary" disabled={savingSalary} className="min-h-[44px] px-4 text-sm">
                   {savingSalary ? t('common.loading') : t('emp.saveSalary')}
                 </Button>
               </form>
@@ -742,7 +811,10 @@ export default function EmployeesPage() {
                 tone="green"
                 label={t('emp.salary')}
                 value={formatMoney(details.summary.calculatedSalary, lang)}
-                sub={`${formatMoney(details.employee.monthlySalary, lang)} / ${details.summary.daysInMonth}d`}
+                sub={`${details.summary.totalHours} h × ₹${
+                  details.summary.hourlyRate ??
+                  Math.round(((details.employee.monthlySalary ?? 0) / (details.summary.daysInMonth * 8)) * 100) / 100
+                }/h`}
               />
             </div>
 
@@ -752,9 +824,14 @@ export default function EmployeesPage() {
                 <Badge tone="neutral">{details.sessions.length}</Badge>
               </div>
               {details.sessions.length === 0 ? (
-                <p className="py-6 text-center text-sm text-navy-400 dark:text-navy-300">{t('emp.noSessions')}</p>
+                <p className="py-6 text-center text-sm text-navy-500 dark:text-navy-300">{t('emp.noSessions')}</p>
               ) : (
-                <div className="mt-3 overflow-x-auto rounded-xl border border-navy-100 dark:border-white/10">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t('emp.attendanceTitle')}
+                  className="mt-3 overflow-x-auto rounded-xl border border-navy-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1868FE] dark:border-white/10"
+                >
                   <table className="w-full min-w-[600px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-navy-100 bg-navy-50/70 text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-300">
@@ -782,7 +859,7 @@ export default function EmployeesPage() {
                                 <button
                                   type="button"
                                   onClick={() => void handleMarkLogoutNow(s.id)}
-                                  className="text-[11px] font-semibold text-[#1868FE] underline"
+                                  className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-[11px] font-semibold text-[#1868FE] underline"
                                 >
                                   {t('emp.markLogout')}
                                 </button>
@@ -811,32 +888,34 @@ export default function EmployeesPage() {
                   type="date"
                   value={leaveDate}
                   onChange={(e) => setLeaveDate(e.target.value)}
+                  aria-label={t('emp.leaveDate')}
                   required
-                  className="h-10 rounded-xl border border-navy-200 bg-white px-3 text-sm text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                  className="h-11 w-full min-w-0 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
                 />
-                <SelectInput
-                  label=""
+                <select
                   value={leaveType}
                   onChange={(e) => setLeaveType(e.target.value === 'half' ? 'half' : 'full')}
-                  className="h-10 py-1.5 text-sm"
+                  aria-label={t('emp.leaveType')}
+                  className="h-11 w-full min-w-0 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
                 >
                   <option value="full">{t('emp.fullDay')}</option>
                   <option value="half">{t('emp.halfDay')}</option>
-                </SelectInput>
+                </select>
                 <input
                   type="text"
                   value={leaveReason}
                   onChange={(e) => setLeaveReason(e.target.value)}
                   placeholder={t('emp.reason')}
-                  className="h-10 rounded-xl border border-navy-200 bg-white px-3 text-sm text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                  aria-label={t('emp.reason')}
+                  className="h-11 min-w-0 rounded-xl border border-navy-200 bg-white px-3 text-base text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
                 />
-                <Button type="submit" variant="primary" icon={Plus} disabled={savingLeave} className="min-h-[40px] px-4 text-sm">
+                <Button type="submit" variant="primary" icon={Plus} disabled={savingLeave} className="min-h-[44px] px-4 text-sm">
                   {t('emp.markLeave')}
                 </Button>
               </form>
 
               {details.leaves.length === 0 ? (
-                <p className="py-5 text-center text-sm text-navy-400 dark:text-navy-300">{t('emp.noLeaves')}</p>
+                <p className="py-5 text-center text-sm text-navy-500 dark:text-navy-300">{t('emp.noLeaves')}</p>
               ) : (
                 <ul className="mt-3 divide-y divide-navy-100 rounded-xl border border-navy-100 dark:divide-white/10 dark:border-white/10">
                   {details.leaves.map((lv) => (
@@ -872,7 +951,7 @@ export default function EmployeesPage() {
                               variant="primary"
                               icon={Check}
                               onClick={() => void handleReviewLeave(details.employee.id, lv.id, 'approved')}
-                              className="min-h-[32px] px-2.5 py-1 text-xs"
+                              className="min-h-[44px] px-2.5 py-1 text-xs"
                             >
                               {t('emp.approve')}
                             </Button>
@@ -880,7 +959,7 @@ export default function EmployeesPage() {
                               variant="ghost"
                               icon={X}
                               onClick={() => void handleReviewLeave(details.employee.id, lv.id, 'rejected')}
-                              className="min-h-[32px] px-2.5 py-1 text-xs text-rose-600 dark:text-rose-400"
+                              className="min-h-[44px] px-2.5 py-1 text-xs text-rose-600 dark:text-rose-400"
                             >
                               {t('emp.reject')}
                             </Button>
@@ -889,8 +968,8 @@ export default function EmployeesPage() {
                         <button
                           type="button"
                           onClick={() => void handleDeleteLeave(lv.id)}
-                          className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
-                          aria-label={t('common.delete')}
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                          aria-label={`${t('action.delete')} ${lv.leaveDate}`}
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -901,12 +980,16 @@ export default function EmployeesPage() {
               )}
             </section>
           </div>
+          ) : !detailError ? (
+            <p className="py-12 text-center text-sm text-navy-500 dark:text-navy-300">{t('common.loading')}</p>
+          ) : null}
+          </>
         )}
       </Sheet>
       <Sheet
         open={Boolean(rightsMember)}
         onClose={() => (savingRights ? undefined : setRightsMember(null))}
-        title={rightsMember ? `${rightsMember.name} · ${t('staff.rightsTitle')}` : t('staff.rightsTitle')}
+        title={rightsMember ? `${rightsMember.name} · ${t('settings.rightsTitle')}` : t('settings.rightsTitle')}
         subtitle={rightsMember ? `@${rightsMember.username}` : undefined}
         footer={
           <Button
@@ -919,7 +1002,7 @@ export default function EmployeesPage() {
                 const res = await api.updateStaffPermissions(rightsMember.id, rightsDraft)
                 setStaff((prev) => prev.map((m) => (m.id === rightsMember.id ? { ...m, permissions: res.staff.permissions } : m)))
                 setRightsMember(null)
-                toast({ message: t('staff.rightsSaved'), tone: 'success' })
+                toast({ message: t('settings.rightsSaved', { name: rightsMember.name }), tone: 'success' })
               } catch (error) {
                 toast({ message: error instanceof Error ? error.message : t('toast.error'), tone: 'error' })
               } finally {
@@ -986,7 +1069,7 @@ function MetricCard({
       </span>
       <p className="mt-2.5 text-xs font-medium text-navy-500 dark:text-navy-300">{label}</p>
       <p className="mt-0.5 font-mono text-xl font-bold text-navy-900 dark:text-white">{value}</p>
-      {sub && <p className="mt-0.5 text-[11px] text-navy-400 dark:text-navy-300">{sub}</p>}
+      {sub && <p className="mt-0.5 text-[11px] text-navy-500 dark:text-navy-300">{sub}</p>}
     </div>
   )
 }

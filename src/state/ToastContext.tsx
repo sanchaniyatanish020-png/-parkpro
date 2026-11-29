@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useSettings } from '@/state/SettingsContext'
 
 export type ToastTone = 'info' | 'success' | 'error' | 'warning'
 
@@ -40,6 +41,8 @@ const TONE_ICON = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
+  const reduced = useReducedMotion()
+  const { t } = useSettings()
 
   const dismiss = useCallback((id: number) => {
     setToasts((prev) => prev.filter((item) => item.id !== id))
@@ -76,10 +79,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <motion.div
                 key={item.id}
                 layout
-                initial={{ opacity: 0, y: -18, scale: 0.97 }}
+                initial={{ opacity: 0, y: reduced ? 0 : -18, scale: reduced ? 1 : 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -12, scale: 0.98 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                exit={{ opacity: 0, y: reduced ? 0 : -12, scale: reduced ? 1 : 0.98 }}
+                transition={reduced ? { duration: 0.01 } : { type: 'spring', stiffness: 420, damping: 32 }}
                 className={cn(
                   'pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-2xl px-4 py-3 shadow-lift',
                   TONE_STYLES[item.tone],
@@ -92,7 +95,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   <button
                     type="button"
                     onClick={item.action.onClick}
-                    className="min-h-[32px] shrink-0 rounded-lg px-2 text-sm font-bold underline underline-offset-4"
+                    className="flex min-h-[44px] shrink-0 items-center rounded-lg px-2 text-sm font-bold underline underline-offset-4"
                   >
                     {item.action.label}
                   </button>
@@ -100,8 +103,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => dismiss(item.id)}
-                  aria-label="Dismiss notification"
-                  className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                  aria-label={t('action.dismiss')}
+                  className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
