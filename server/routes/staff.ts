@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { resolvePermissions } from '../../src/lib/permissions'
 import { uid } from '../../src/lib/utils'
-import { authenticate, hashPassword, requirePermission } from '../auth'
+import { authenticate, hashPassword, requireOwner, requirePermission, revokeUserSessions } from '../auth'
 import { appendLog } from '../log'
 import {
   deleteEmployeeLeave,
@@ -18,6 +18,7 @@ import {
   updateEmployeeSessionLogout,
   updateUserHourlyRate,
   updateUserMonthlySalary,
+  updateUserPassword,
   updateUserPermissions,
   upsertEmployeeLeave,
   type EmployeeLeaveRecord,
@@ -178,7 +179,7 @@ router.delete('/my-leaves/:leaveId', (req, res) => {
   res.json({ ok: true })
 })
 
-router.get('/', requirePermission('employees', 'siteSettings'), (req, res) => {
+router.get('/', requireOwner, (req, res) => {
   const month = resolveMonth(req.query.month)
   const staffList = listStaffUsers()
   const allSessions = listAllEmployeeSessions()
@@ -244,7 +245,7 @@ router.get('/:id/details', requirePermission('employees'), (req, res) => {
   })
 })
 
-router.post('/', requirePermission('employees', 'siteSettings'), (req, res) => {
+router.post('/', requireOwner, (req, res) => {
   const body = asObject(req.body)
   const name = str(body.name, 'Full name', { min: 2, max: 60 })
   const username = str(body.username, 'Username', { min: 3, max: 32 }).toLowerCase()
@@ -271,6 +272,7 @@ router.post('/', requirePermission('employees', 'siteSettings'), (req, res) => {
     permissions,
     hourlyRate,
     monthlySalary,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
   }
   insertUser(user)
@@ -278,7 +280,7 @@ router.post('/', requirePermission('employees', 'siteSettings'), (req, res) => {
   res.status(201).json({ staff: publicStaff(user) })
 })
 
-router.patch('/:id', requirePermission('employees', 'siteSettings'), (req, res) => {
+router.patch('/:id', requireOwner, (req, res) => {
   const target = findUserById(String(req.params.id))
   if (!target || target.role !== 'staff') {
     fail(404, 'Staff member not found')
@@ -302,6 +304,7 @@ router.patch('/:id', requirePermission('employees', 'siteSettings'), (req, res) 
     }
     const next = setUserActive(target.id, body.active)
     if (!next) fail(404, 'Staff member not found')
+    revokeUserSessions(target.id)
     updated = next
     appendLog(
       'system',
@@ -317,6 +320,7 @@ router.patch('/:id', requirePermission('employees', 'siteSettings'), (req, res) 
     const nextPerms = resolvePermissions('staff', body.permissions)
     const next = updateUserPermissions(target.id, nextPerms)
     if (!next) fail(404, 'Staff member not found')
+    revokeUserSessions(target.id)
     updated = next
     appendLog(
       'system',
@@ -340,6 +344,23 @@ router.patch('/:id', requirePermission('employees', 'siteSettings'), (req, res) 
   }
 
   res.json({ staff: publicStaff(updated) })
+})
+
+router.patch('/:id/password', requireOwner, (req, res) => {
+  const target = findUserById(String(req.params.id))
+  if (!target || target.role !== 'staff') {
+    fail(404, 'Employee not found')
+  }
+  const body = asObject(req.body)
+  const newPassword = str(body.newPassword, 'New password', { min: 8, max: 128 })
+  updateUserPassword(target.id, hashPassword(newPassword))
+  revokeUserSessions(target.id)
+  appendLog(
+    'system',
+    `Reset password for ${target.name} (@${target.username}) by ${req.user!.name}`,
+    'info',
+  )
+  res.json({ ok: true })
 })
 
 router.post('/:id/leaves', requirePermission('employees'), (req, res) => {

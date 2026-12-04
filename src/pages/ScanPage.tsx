@@ -44,7 +44,7 @@ import {
 } from '@/lib/camera'
 import { vibrate, HAPTIC } from '@/lib/haptics'
 import { playSound } from '@/lib/sound'
-import { cn, formatDate, formatPlate, formatTime, normalizePlate } from '@/lib/utils'
+import { cn, formatDate, formatMoney, formatPlate, formatTime, normalizePlate, passPaymentDueInfo } from '@/lib/utils'
 
 type Phase = 'starting' | 'scanning' | 'processing' | 'result' | 'error'
 type CameraIssue = 'denied' | 'notfound' | 'insecure' | 'unknown' | 'cancelled'
@@ -124,8 +124,19 @@ export default function ScanPage() {
         playSound('error', settings.sound)
         vibrate(HAPTIC.error, settings.haptics)
       }
+      if (feedback.pass) {
+        const dueInfo = passPaymentDueInfo(feedback.pass)
+        if (dueInfo.isPending) {
+          toast({
+            message: dueInfo.blocked
+              ? `Payment pending 7+ days (${formatMoney(dueInfo.dueAmount, settings.lang)} due) — Scan blocked`
+              : `Payment pending: ${formatMoney(dueInfo.dueAmount, settings.lang)} due (${dueInfo.daysRemaining}d left)`,
+            tone: dueInfo.blocked ? 'error' : 'warning',
+          })
+        }
+      }
     },
-    [settings.sound, settings.haptics, setScanFeedback],
+    [settings.sound, settings.haptics, settings.lang, setScanFeedback, toast],
   )
 
   const stopCamera = useCallback(() => {
@@ -558,9 +569,22 @@ export default function ScanPage() {
               {(result.outcome === 'expired' || result.outcome === 'unknown') && (
                 <p className="mt-2 max-w-sm text-center text-sm leading-snug text-white/85">
                   {result.outcome === 'expired' && result.pass
-                    ? t('scan.expiredBody', { date: formatDate(result.pass.endDate, settings.lang) })
+                    ? passPaymentDueInfo(result.pass).blocked
+                      ? `Payment pending for 7+ days (${formatMoney(passPaymentDueInfo(result.pass).dueAmount, settings.lang)} due). Collect payment to unblock.`
+                      : t('scan.expiredBody', { date: formatDate(result.pass.endDate, settings.lang) })
                     : t('scan.notFoundBody', { q: result.message ?? '' })}
                 </p>
+              )}
+
+              {result.pass && passPaymentDueInfo(result.pass).isPending && (
+                <div
+                  role="alert"
+                  className="mt-3 w-full max-w-sm rounded-2xl border border-amber-300/60 bg-amber-500/25 px-3.5 py-2.5 text-center text-xs font-bold text-white backdrop-blur-sm"
+                >
+                  {passPaymentDueInfo(result.pass).blocked
+                    ? `Payment Overdue (7+ Days): ${formatMoney(passPaymentDueInfo(result.pass).dueAmount, settings.lang)} due`
+                    : `Payment Pending: ${formatMoney(passPaymentDueInfo(result.pass).dueAmount, settings.lang)} due (${passPaymentDueInfo(result.pass).daysRemaining} day(s) left before block)`}
+                </div>
               )}
 
               {result.pass && (

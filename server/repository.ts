@@ -1,8 +1,9 @@
 import type { StatementSync } from 'node:sqlite'
-import type { AuditLog, LogKind, Pass, ScanEvent, ScanOutcome, StaffPermissions, WalkIn } from '../src/types'
+import type { AuditLog, LogKind, Pass, PaymentMode, ScanEvent, ScanOutcome, StaffPermissions, WalkIn } from '../src/types'
 import { resolvePermissions } from '../src/lib/permissions'
 import { normalizePlate, passStatus } from '../src/lib/utils'
 import { db } from './db'
+import { env } from './env'
 
 // Re-preparing a fixed SQL string on every call burns parse time in the scan
 // path; the statements are immutable so they can be reused.
@@ -56,7 +57,33 @@ export interface UserRecord {
   permissions: StaffPermissions
   hourlyRate: number
   monthlySalary: number
+  tokenVersion: number
   createdAt: string
+}
+
+export interface PaymentRecord {
+  id: string
+  passId?: string
+  sourceType: 'pass' | 'renewal' | 'walkin' | 'adjustment'
+  sourceId: string
+  entryType: 'payment' | 'reversal'
+  amountMinor: number
+  amount: number
+  paymentMode: PaymentMode
+  transactionId?: string
+  collectedBy?: string
+  collectedByUsername?: string
+  collectedByUserId?: string
+  occurredAt: string
+  capturedAt: string
+  receivedAt: string
+  origin: 'server' | 'offline_sync' | 'legacy_reconstruction'
+  note?: string
+  customerName?: string
+  phone?: string
+  vehicle?: string
+  vehicleType?: Pass['vehicleType']
+  photo?: string
 }
 
 export interface EmployeeSessionRecord {
@@ -94,11 +121,14 @@ function toPass(row: Row): Pass {
     startDate: String(row.start_date),
     endDate: String(row.end_date),
     amount: Number(row.amount),
+    paymentStatus: (row.payment_status as Pass['paymentStatus']) || 'paid',
+    paidAmount: row.paid_amount == null ? Number(row.amount) : Number(row.paid_amount),
     paymentMode: (row.payment_mode as Pass['paymentMode']) || 'cash',
     transactionId: row.transaction_id == null ? undefined : String(row.transaction_id),
     collectedBy: row.collected_by == null ? undefined : String(row.collected_by),
     collectedByUsername: row.collected_by_username == null ? undefined : String(row.collected_by_username),
     slot: row.slot == null ? undefined : String(row.slot),
+    companyName: row.company_name == null ? undefined : String(row.company_name),
     photo: row.photo == null ? undefined : String(row.photo),
     notes: row.notes == null ? undefined : String(row.notes),
     createdAt: String(row.created_at),
@@ -118,6 +148,7 @@ function toScan(row: Row): ScanEvent {
     direction: row.direction as ScanEvent['direction'],
     outcome: row.outcome as ScanEvent['outcome'],
     at: String(row.at),
+    receivedAt: row.received_at == null ? undefined : String(row.received_at),
     source: row.source as ScanEvent['source'],
     synced: Boolean(Number(row.synced)),
   }
@@ -137,6 +168,7 @@ function toWalkIn(row: Row): WalkIn {
     collectedBy: row.collected_by == null ? undefined : String(row.collected_by),
     collectedByUsername: row.collected_by_username == null ? undefined : String(row.collected_by_username),
     at: String(row.at),
+    receivedAt: row.received_at == null ? undefined : String(row.received_at),
     synced: Boolean(Number(row.synced)),
   }
 }
@@ -160,30 +192,161 @@ function toLog(row: Row): AuditLog {
   }
 }
 
+function toPayment(row: Row): PaymentRecord {
+  const amountMinor = Number(row.amount_minor)
+  return {
+    id: String(row.id),
+    passId: row.pass_id == null ? undefined : String(row.pass_id),
+    sourceType: row.source_type as PaymentRecord['sourceType'],
+    sourceId: String(row.source_id),
+    entryType: row.kind as PaymentRecord['entryType'],
+    amountMinor,
+    amount: amountMinor / 100,
+    paymentMode: row.payment_mode as PaymentMode,
+    transactionId: row.transaction_id == null ? undefined : String(row.transaction_id),
+    collectedBy: row.collected_by == null ? undefined : String(row.collected_by),
+    collectedByUsername: row.collected_by_username == null ? undefined : String(row.collected_by_username),
+    collectedByUserId: row.collected_by_user_id == null ? undefined : String(row.collected_by_user_id),
+    occurredAt: String(row.occurred_at),
+    capturedAt: String(row.captured_at),
+    receivedAt: String(row.received_at),
+    origin: row.origin as PaymentRecord['origin'],
+    note: row.note == null ? undefined : String(row.note),
+    customerName: row.customer_name == null ? undefined : String(row.customer_name),
+    phone: row.phone == null ? undefined : String(row.phone),
+    vehicle: row.vehicle == null ? undefined : String(row.vehicle),
+    vehicleType: row.vehicle_type == null ? undefined : (row.vehicle_type as Pass['vehicleType']),
+    photo: row.photo == null ? undefined : String(row.photo),
+  }
+}
+
+/* -------------------------------- payments -------------------------------- */
+
+export function listPayments(): PaymentRecord[] {
+  const rows = stmt(`
+    SELECT pay.*,
+      COALESCE(p.name, w.name) AS customer_name,
+      COALESCE(p.phone, w.phone) AS phone,
+      COALESCE(p.vehicle, w.vehicle) AS vehicle,
+      COALESCE(p.vehicle_type, w.vehicle_type) AS vehicle_type,
+      COALESCE(p.photo, w.photo) AS photo
+    FROM payments pay
+    LEFT JOIN passes p ON p.id = pay.pass_id
+    LEFT JOIN walkins w ON pay.source_type = 'walkin' AND (w.id = pay.source_id OR pay.source_id LIKE w.id || '#%')
+    ORDER BY pay.occurred_at DESC, pay.id DESC
+  `).all() as Row[]
+  return rows.map(toPayment)
+}
+
+export function findPaymentById(id: string): PaymentRecord | null {
+  const row = stmt(`
+    SELECT pay.*,
+      COALESCE(p.name, w.name) AS customer_name,
+      COALESCE(p.phone, w.phone) AS phone,
+      COALESCE(p.vehicle, w.vehicle) AS vehicle,
+      COALESCE(p.vehicle_type, w.vehicle_type) AS vehicle_type,
+      COALESCE(p.photo, w.photo) AS photo
+    FROM payments pay
+    LEFT JOIN passes p ON p.id = pay.pass_id
+    LEFT JOIN walkins w ON pay.source_type = 'walkin' AND (w.id = pay.source_id OR pay.source_id LIKE w.id || '#%')
+    WHERE pay.id = ?
+  `).get(id) as Row | undefined
+  return row ? toPayment(row) : null
+}
+
+export function findPaymentBySource(sourceType: PaymentRecord['sourceType'], sourceId: string): PaymentRecord | null {
+  const row = stmt("SELECT * FROM payments WHERE source_type = ? AND source_id = ? AND kind = 'payment'").get(
+    sourceType,
+    sourceId,
+  ) as Row | undefined
+  return row ? toPayment(row) : null
+}
+
+export function findReversalForPayment(sourceType: PaymentRecord['sourceType'], sourceId: string): PaymentRecord | null {
+  const baseSourceId = sourceId.split('#')[0]
+  const row = stmt(`
+    SELECT * FROM payments
+    WHERE kind = 'reversal'
+      AND source_type = ?
+      AND (source_id = ? OR source_id = ? OR source_id LIKE ?)
+    ORDER BY received_at DESC
+    LIMIT 1
+  `).get(sourceType, sourceId, baseSourceId, `${baseSourceId}#%`) as Row | undefined
+  return row ? toPayment(row) : null
+}
+
+export function insertPayment(
+  input: Omit<PaymentRecord, 'amount' | 'amountMinor' | 'customerName' | 'phone' | 'vehicle' | 'vehicleType' | 'photo'> & {
+    amountMinor: number
+  },
+): PaymentRecord | null {
+  stmt(`
+    INSERT OR IGNORE INTO payments (
+      id, pass_id, source_type, source_id, kind, amount_minor, payment_mode, transaction_id,
+      collected_by, collected_by_username, collected_by_user_id, occurred_at, captured_at, received_at, origin, note
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    input.id,
+    input.passId ?? null,
+    input.sourceType,
+    input.sourceId,
+    input.entryType,
+    input.amountMinor,
+    input.paymentMode,
+    input.transactionId ?? null,
+    input.collectedBy ?? null,
+    input.collectedByUsername ?? null,
+    input.collectedByUserId ?? null,
+    input.occurredAt,
+    input.capturedAt,
+    input.receivedAt,
+    input.origin,
+    input.note ?? null,
+  )
+  return findPaymentById(input.id)
+}
+
+export function inTransaction<T>(work: () => T): T {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = work()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {
+      // Preserve the original transaction failure.
+    }
+    throw error
+  }
+}
+
 /* --------------------------------- passes --------------------------------- */
 
 export function listPasses(): Pass[] {
-  return (stmt('SELECT * FROM passes ORDER BY created_at DESC').all() as Row[]).map(toPass)
+  return (stmt('SELECT * FROM passes WHERE deleted_at IS NULL ORDER BY created_at DESC').all() as Row[]).map(toPass)
 }
 
 export function getPass(id: string): Pass | null {
-  const row = stmt('SELECT * FROM passes WHERE id = ?').get(id) as Row | undefined
+  const row = stmt('SELECT * FROM passes WHERE id = ? AND deleted_at IS NULL').get(id) as Row | undefined
   return row ? toPass(row) : null
 }
 
 export function upsertPass(pass: Pass): void {
   stmt(
     `INSERT INTO passes (id, token, name, phone, vehicle, vehicle_type, plan, start_date, end_date,
-       amount, payment_mode, transaction_id, collected_by, collected_by_username, slot, photo, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       amount, payment_status, paid_amount, payment_mode, transaction_id, collected_by, collected_by_username, slot, company_name, photo, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        token = excluded.token, name = excluded.name, phone = excluded.phone, vehicle = excluded.vehicle,
        vehicle_type = excluded.vehicle_type, plan = excluded.plan, start_date = excluded.start_date,
-       end_date = excluded.end_date, amount = excluded.amount, payment_mode = excluded.payment_mode,
+       end_date = excluded.end_date, amount = excluded.amount, payment_status = excluded.payment_status,
+       paid_amount = excluded.paid_amount, payment_mode = excluded.payment_mode,
        transaction_id = COALESCE(excluded.transaction_id, passes.transaction_id),
        collected_by = COALESCE(excluded.collected_by, passes.collected_by),
        collected_by_username = COALESCE(excluded.collected_by_username, passes.collected_by_username),
-       slot = excluded.slot, photo = excluded.photo, notes = excluded.notes, updated_at = excluded.updated_at`,
+       slot = excluded.slot, company_name = excluded.company_name, photo = excluded.photo, notes = excluded.notes, updated_at = excluded.updated_at`,
   ).run(
     pass.id,
     pass.token,
@@ -195,11 +358,14 @@ export function upsertPass(pass: Pass): void {
     pass.startDate,
     pass.endDate,
     pass.amount,
+    pass.paymentStatus ?? 'paid',
+    pass.paidAmount ?? pass.amount,
     pass.paymentMode ?? 'cash',
     pass.transactionId ?? null,
     pass.collectedBy ?? null,
     pass.collectedByUsername ?? null,
     pass.slot ?? null,
+    pass.companyName ?? null,
     pass.photo ?? null,
     pass.notes ?? null,
     pass.createdAt,
@@ -208,7 +374,11 @@ export function upsertPass(pass: Pass): void {
 }
 
 export function deletePass(id: string): boolean {
-  const result = stmt('DELETE FROM passes WHERE id = ?').run(id)
+  const result = stmt('UPDATE passes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(
+    new Date().toISOString(),
+    new Date().toISOString(),
+    id,
+  )
   return Number(result.changes) > 0
 }
 
@@ -231,7 +401,12 @@ function toReminder(row: Row): ReminderRecord {
 }
 
 export function listReminders(limit = 1000): ReminderRecord[] {
-  return (stmt('SELECT * FROM pass_reminders ORDER BY at DESC LIMIT ?').all(limit) as Row[]).map(toReminder)
+  return (stmt(`
+    SELECT r.* FROM pass_reminders r
+    JOIN passes p ON p.id = r.pass_id
+    WHERE p.deleted_at IS NULL
+    ORDER BY r.at DESC LIMIT ?
+  `).all(limit) as Row[]).map(toReminder)
 }
 
 /** Any successful reminder for this expiry cycle means the customer was already contacted. */
@@ -297,8 +472,8 @@ export function findActivePassByPhone(phone: string, excludeId?: string): Pass |
   const clean = phone.trim().replace(/\D/g, '').slice(-10)
   if (!clean) return null
   const row = excludeId
-    ? (stmt("SELECT * FROM passes WHERE phone = ? AND end_date >= date('now') AND id <> ? LIMIT 1").get(clean, excludeId) as Row | undefined)
-    : (stmt("SELECT * FROM passes WHERE phone = ? AND end_date >= date('now') LIMIT 1").get(clean) as Row | undefined)
+    ? (stmt("SELECT * FROM passes WHERE deleted_at IS NULL AND phone = ? AND end_date >= date('now') AND id <> ? LIMIT 1").get(clean, excludeId) as Row | undefined)
+    : (stmt("SELECT * FROM passes WHERE deleted_at IS NULL AND phone = ? AND end_date >= date('now') LIMIT 1").get(clean) as Row | undefined)
   return row ? toPass(row) : null
 }
 
@@ -307,8 +482,8 @@ export function findActivePassByVehicle(vehicle: string, excludeId?: string): Pa
   const plate = vehicle.trim().toUpperCase().replace(/[\s-]/g, '')
   if (!plate) return null
   const row = excludeId
-    ? (stmt("SELECT * FROM passes WHERE vehicle = ? AND end_date >= date('now') AND id <> ? LIMIT 1").get(plate, excludeId) as Row | undefined)
-    : (stmt("SELECT * FROM passes WHERE vehicle = ? AND end_date >= date('now') LIMIT 1").get(plate) as Row | undefined)
+    ? (stmt("SELECT * FROM passes WHERE deleted_at IS NULL AND vehicle = ? AND end_date >= date('now') AND id <> ? LIMIT 1").get(plate, excludeId) as Row | undefined)
+    : (stmt("SELECT * FROM passes WHERE deleted_at IS NULL AND vehicle = ? AND end_date >= date('now') LIMIT 1").get(plate) as Row | undefined)
   return row ? toPass(row) : null
 }
 
@@ -350,12 +525,12 @@ export function findPassByQuery(query: string): Pass | null {
   const raw = query.trim()
   if (!raw) return null
   const token = tokenFromPayload(raw)
-  const tokenRow = stmt('SELECT * FROM passes WHERE token = ?').get(token) as Row | undefined
+  const tokenRow = stmt('SELECT * FROM passes WHERE token = ? AND deleted_at IS NULL').get(token) as Row | undefined
   if (tokenRow) return toPass(tokenRow)
 
   const candidates = stmt(
     `SELECT * FROM passes
-     WHERE vehicle = ? OR (length(replace(replace(?, '-', ''), ' ', '')) >= 10 AND phone = ?)
+     WHERE deleted_at IS NULL AND (vehicle = ? OR (length(replace(replace(?, '-', ''), ' ', '')) >= 10 AND phone = ?))
      ORDER BY CASE WHEN end_date >= date('now') THEN 0 ELSE 1 END,
        CASE WHEN end_date >= date('now') THEN end_date END DESC,
        CASE WHEN end_date >= date('now') THEN created_at END DESC,
@@ -373,8 +548,8 @@ export function listScans(limit = 5000): ScanEvent[] {
 
 export function upsertScan(scan: ScanEvent): void {
   stmt(
-    `INSERT INTO scans (id, pass_id, token, name, phone, vehicle, photo, direction, outcome, at, source, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO scans (id, pass_id, token, name, phone, vehicle, photo, direction, outcome, at, received_at, source, synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        pass_id = COALESCE(excluded.pass_id, scans.pass_id),
        token = COALESCE(excluded.token, scans.token),
@@ -394,6 +569,7 @@ export function upsertScan(scan: ScanEvent): void {
     scan.direction,
     scan.outcome,
     scan.at,
+    scan.receivedAt ?? scan.at,
     scan.source,
     scan.synced ? 1 : 0,
   )
@@ -474,8 +650,11 @@ function recalculatePassDirections(passId: string): ScanEvent[] {
   })
 }
 
-export function reconcileScans(scans: ScanEvent[]): { event: ScanEvent; pass?: Pass }[] {
-  db.exec('BEGIN IMMEDIATE')
+export function reconcileScans(
+  scans: ScanEvent[],
+  manageTransaction = true,
+): { event: ScanEvent; pass?: Pass }[] {
+  if (manageTransaction) db.exec('BEGIN IMMEDIATE')
   try {
     const affectedPasses = new Set<string>()
     const canonical = [...scans]
@@ -495,10 +674,12 @@ export function reconcileScans(scans: ScanEvent[]): { event: ScanEvent; pass?: P
       const saved = recalculated.get(result.event.id)
       if (saved) result.event = saved
     })
-    db.exec('COMMIT')
+    if (manageTransaction) db.exec('COMMIT')
     return canonical
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch { /* preserve the original error */ }
+    if (manageTransaction) {
+      try { db.exec('ROLLBACK') } catch { /* preserve the original error */ }
+    }
     throw error
   }
 }
@@ -509,16 +690,38 @@ export function listWalkIns(): WalkIn[] {
   return (stmt('SELECT * FROM walkins ORDER BY at DESC').all() as Row[]).map(toWalkIn)
 }
 
+export function getWalkIn(id: string): WalkIn | null {
+  const row = stmt('SELECT * FROM walkins WHERE id = ?').get(id) as Row | undefined
+  return row ? toWalkIn(row) : null
+}
+
+export function deleteWalkIn(id: string): boolean {
+  const result = stmt('DELETE FROM walkins WHERE id = ?').run(id)
+  return Number(result.changes) > 0
+}
+
+export function updateWalkIn(entry: WalkIn): void {
+  stmt(
+    `UPDATE walkins
+     SET name = ?, phone = ?, vehicle = ?, amount = ?, payment_mode = ?, transaction_id = ?
+     WHERE id = ?`,
+  ).run(
+    entry.name,
+    entry.phone,
+    entry.vehicle ?? null,
+    entry.amount,
+    entry.paymentMode ?? 'cash',
+    entry.transactionId ?? null,
+    entry.id,
+  )
+}
+
 export function upsertWalkIn(entry: WalkIn): void {
   stmt(
-    `INSERT INTO walkins (id, name, phone, vehicle, vehicle_type, photo, amount, payment_mode, transaction_id, collected_by, collected_by_username, at, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO walkins (id, name, phone, vehicle, vehicle_type, photo, amount, payment_mode, transaction_id, collected_by, collected_by_username, at, received_at, synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
-       synced = excluded.synced,
-       payment_mode = excluded.payment_mode,
-       transaction_id = COALESCE(excluded.transaction_id, walkins.transaction_id),
-       collected_by = COALESCE(excluded.collected_by, walkins.collected_by),
-       collected_by_username = COALESCE(excluded.collected_by_username, walkins.collected_by_username)`,
+       synced = excluded.synced`,
   ).run(
     entry.id,
     entry.name,
@@ -532,6 +735,7 @@ export function upsertWalkIn(entry: WalkIn): void {
     entry.collectedBy ?? null,
     entry.collectedByUsername ?? null,
     entry.at,
+    entry.receivedAt ?? entry.at,
     entry.synced ? 1 : 0,
   )
 }
@@ -686,6 +890,7 @@ function toUser(row: Row): UserRecord {
     permissions: resolvePermissions(role, parsedPerms),
     hourlyRate: row.hourly_rate == null ? 0 : Number(row.hourly_rate),
     monthlySalary: row.monthly_salary == null ? 0 : Number(row.monthly_salary),
+    tokenVersion: row.token_version == null ? 0 : Number(row.token_version),
     createdAt: String(row.created_at),
   }
 }
@@ -696,7 +901,7 @@ export function listStaffUsers(): UserRecord[] {
 
 export function insertUser(user: UserRecord): void {
   stmt(
-    'INSERT INTO users (id, username, password_hash, role, name, active, permissions, hourly_rate, monthly_salary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO users (id, username, password_hash, role, name, active, permissions, hourly_rate, monthly_salary, token_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     user.id,
     user.username,
@@ -707,18 +912,19 @@ export function insertUser(user: UserRecord): void {
     JSON.stringify(user.permissions),
     user.hourlyRate ?? 0,
     user.monthlySalary ?? 0,
+    user.tokenVersion ?? 0,
     user.createdAt,
   )
 }
 
 export function setUserActive(id: string, active: boolean): UserRecord | null {
-  const result = stmt("UPDATE users SET active = ? WHERE id = ? AND role = 'staff'").run(active ? 1 : 0, id)
+  const result = stmt("UPDATE users SET active = ?, token_version = token_version + 1 WHERE id = ? AND role = 'staff'").run(active ? 1 : 0, id)
   if (Number(result.changes) === 0) return null
   return findUserById(id)
 }
 
 export function updateUserPermissions(id: string, permissions: StaffPermissions): UserRecord | null {
-  const result = stmt("UPDATE users SET permissions = ? WHERE id = ? AND role = 'staff'").run(
+  const result = stmt("UPDATE users SET permissions = ?, token_version = token_version + 1 WHERE id = ? AND role = 'staff'").run(
     JSON.stringify(permissions),
     id,
   )
@@ -738,8 +944,10 @@ export function updateUserMonthlySalary(id: string, monthlySalary: number): User
   return findUserById(id)
 }
 
-export function updateUserPassword(id: string, passwordHash: string): void {
-  stmt('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id)
+export function updateUserPassword(id: string, passwordHash: string): UserRecord | null {
+  const result = stmt('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(passwordHash, id)
+  if (Number(result.changes) === 0) return null
+  return findUserById(id)
 }
 
 /* ---------------------------- employee attendance -------------------------- */
@@ -1000,5 +1208,27 @@ export function getLoginSecuritySummary() {
 /* ---------------------------------- reset ---------------------------------- */
 
 export function clearAllData(): void {
-  db.exec('DELETE FROM pass_reminders; DELETE FROM scans; DELETE FROM walkins; DELETE FROM passes; DELETE FROM logs;')
-}
+  if (env.isProd) throw new Error('Demo data reset is disabled in production')
+  inTransaction(() => {
+    db.exec(`
+      DROP TRIGGER IF EXISTS payments_no_update;
+      DROP TRIGGER IF EXISTS payments_no_delete;
+      DELETE FROM pass_reminders;
+      DELETE FROM scans;
+      DELETE FROM walkins;
+      DELETE FROM payments;
+      DELETE FROM passes;
+      DELETE FROM logs;
+      CREATE TRIGGER payments_no_update
+      BEFORE UPDATE ON payments
+      BEGIN
+        SELECT RAISE(ABORT, 'payments are append-only');
+      END;
+      CREATE TRIGGER payments_no_delete
+      BEFORE DELETE ON payments
+      BEGIN
+        SELECT RAISE(ABORT, 'payments are append-only');
+      END;
+    `)
+  })
+} 

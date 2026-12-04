@@ -9,9 +9,7 @@ import {
   Lock,
   ShieldAlert,
   ShieldCheck,
-  TrendingUp,
   UserRound,
-  Users,
 } from 'lucide-react'
 import { useAuth } from '@/state/AuthContext'
 import { useSettings } from '@/state/SettingsContext'
@@ -23,12 +21,6 @@ import { LANG_OPTIONS } from '@/lib/i18n'
 import { vibrate, HAPTIC } from '@/lib/haptics'
 import { playSound } from '@/lib/sound'
 import { DEFAULT_OWNER_NAME } from '@/lib/settings'
-
-const HERO_FEATURES = [
-  { label: 'Trusted Solutions', icon: ShieldCheck },
-  { label: 'People First', icon: Users },
-  { label: 'Growing Together', icon: TrendingUp },
-] as const
 
 export default function LoginPage() {
   const { t, settings, update, lang } = useSettings()
@@ -171,18 +163,6 @@ export default function LoginPage() {
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-600 xl:text-base">
               Your trusted partner in growth, innovation and long-term success.
             </p>
-            <div className="mt-7 flex items-center gap-6">
-              {HERO_FEATURES.map((feature) => (
-                <div key={feature.label} className="flex flex-col items-center text-center">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#1868FE] shadow-sm ring-1 ring-slate-200/80">
-                    <feature.icon className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <span className="mt-1.5 text-[11px] font-semibold leading-tight text-[#0B1F3A]">
-                    {feature.label}
-                  </span>
-                </div>
-              ))}
-            </div>
           </div>
 
           <div className="relative z-10 text-sm font-medium italic text-slate-600">
@@ -231,18 +211,6 @@ export default function LoginPage() {
               <p className="mt-1.5 text-xs leading-snug text-slate-600 dark:text-navy-300">
                 Your trusted partner in growth, innovation and long-term success.
               </p>
-              <div className="mt-2.5 flex items-center gap-4">
-                {HERO_FEATURES.map((feature) => (
-                  <div key={feature.label} className="flex items-center gap-1.5">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-[#1868FE] shadow-sm">
-                      <feature.icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="text-[10px] font-semibold leading-tight text-[#0B1F3A] dark:text-white">
-                      {feature.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
 
             <div className="w-full max-w-[420px] rounded-[24px] border border-white/70 bg-white/[0.92] p-4 shadow-[0_24px_70px_-24px_rgba(11,31,58,0.45)] backdrop-blur-xl sm:rounded-[30px] sm:p-7 lg:border-slate-200/70 lg:bg-white lg:shadow-[0_30px_80px_-40px_rgba(11,31,58,0.35)] dark:border-white/10 dark:bg-navy-900/85 dark:lg:bg-navy-900/70">

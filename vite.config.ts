@@ -51,7 +51,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,ico,woff2}', 'icons/*.png'],
         // Export/report libraries are downloaded on first use, not at install.
         // `index.es-*` is canvg, an internal jspdf dependency.
-        globIgnores: ['**/xlsx-*.js', '**/jspdf*.js', '**/purify*.js', '**/html2canvas*.js', '**/index.es-*.js'],
+        globIgnores: ['**/exceljs-*.js', '**/jspdf*.js', '**/purify*.js', '**/html2canvas*.js', '**/index.es-*.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
@@ -59,7 +59,7 @@ export default defineConfig({
         runtimeCaching: [
           {
             // Cache the on-demand export libraries after their first download.
-            urlPattern: ({ url }) => /\/assets\/(?:xlsx-|jspdf|purify|html2canvas|index\.es-)/.test(url.pathname),
+            urlPattern: ({ url }) => /\/assets\/(?:exceljs-|jspdf|purify|html2canvas|index\.es-)/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'parkpro-heavy-libs',

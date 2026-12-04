@@ -1,13 +1,12 @@
 import { forwardRef } from 'react'
-import { MapPin } from 'lucide-react'
 import type { Pass } from '@/types'
 import { formatPlate } from '@/lib/utils'
 import { useSettings } from '@/state/SettingsContext'
 import { QrImage } from '@/components/QrCode'
 import { Logo } from '@/components/Logo'
 
-export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName: string; printable?: boolean }>(
-  function PassCard({ pass, siteName, printable }, ref) {
+export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName?: string; printable?: boolean }>(
+  function PassCard({ pass, printable }, ref) {
     const { t } = useSettings()
     return (
       <div
@@ -58,11 +57,6 @@ export const PassCard = forwardRef<HTMLDivElement, { pass: Pass; siteName: strin
               </div>
               <p className="mt-1 font-mono text-[11px] font-bold tracking-wider text-navy-900">{pass.token}</p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-1 text-[11px] font-medium text-navy-200">
-            <MapPin className="h-3 w-3 shrink-0 text-[#38BDF8]" aria-hidden="true" />
-            <span className="truncate">{siteName}</span>
           </div>
         </div>
         <div className="h-1 w-full shrink-0 bg-gradient-to-r from-[#1868FE] via-[#38BDF8] to-[#1868FE]" aria-hidden="true" />

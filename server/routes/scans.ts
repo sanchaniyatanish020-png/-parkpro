@@ -2,6 +2,7 @@ import { Router } from 'express'
 import type { ScanEvent } from '../../src/types'
 import { daysLeft, uid } from '../../src/lib/utils'
 import { authenticate, requirePermission } from '../auth'
+import { appendLog } from '../log'
 import { parseScanBody } from '../parsers'
 import { listScans, reconcileScans } from '../repository'
 import { asObject, fail, oneOf, optionalStr, str } from '../validate'
@@ -30,6 +31,15 @@ router.post('/scan', requirePermission('scan'), (req, res) => {
     synced: true,
   }
   const { event: saved, pass } = reconcileScans([event])[0]
+  const label = saved.direction === 'IN' ? 'Entry' : saved.direction === 'OUT' ? 'Exit' : 'Denied'
+  appendLog(
+    'scan',
+    pass
+      ? `${label} · ${pass.name} · ${pass.vehicle}${saved.outcome === 'expiring' ? ' · expiring' : ''}${saved.outcome === 'expired' ? ' · pass expired' : ''}`
+      : 'Unknown pass scanned',
+    saved.direction === 'DENIED' ? 'error' : saved.outcome === 'expiring' ? 'warn' : 'success',
+    { passId: pass?.id, direction: saved.direction, eventId: saved.id },
+  )
 
   res.json({
     outcome: saved.outcome,
@@ -47,6 +57,10 @@ router.post('/scan', requirePermission('scan'), (req, res) => {
 router.post('/', requirePermission('scan'), (req, res) => {
   const event = parseScanBody(req.body)
   const saved = reconcileScans([event])[0].event
+  appendLog('scan', `Offline scan uploaded · ${saved.direction}`, saved.direction === 'DENIED' ? 'warn' : 'info', {
+    eventId: saved.id,
+    direction: saved.direction,
+  })
   res.status(201).json({ scan: saved })
 })
 

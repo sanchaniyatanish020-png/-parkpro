@@ -8,12 +8,13 @@ import {
   History,
   Loader2,
   RefreshCw,
+  Search,
   ShieldAlert,
 } from 'lucide-react'
 import type { Direction, ScanEvent } from '@/types'
 import { useData } from '@/state/DataContext'
 import { useSettings } from '@/state/SettingsContext'
-import { EmptyState, ListSkeleton, Segmented } from '@/components/ui'
+import { EmptyState, ListSkeleton, Segmented, TextInput } from '@/components/ui'
 import { PullToRefresh } from '@/components/PullToRefresh'
 import { cn, formatDate, formatDateTime, formatPlate, formatTime } from '@/lib/utils'
 
@@ -23,9 +24,21 @@ export default function HistoryPage() {
   const { scans, ready, pendingCount, lastSync, online, syncing, syncNow, refresh } = useData()
   const { t, lang } = useSettings()
   const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
 
   const groups = useMemo(() => {
-    const filtered = filter === 'all' ? scans : scans.filter((event) => event.direction === filter)
+    const q = query.trim().toLowerCase()
+    const filtered = (filter === 'all' ? scans : scans.filter((event) => event.direction === filter)).filter(
+      (event) => {
+        if (!q) return true
+        return (
+          (event.name?.toLowerCase().includes(q) ?? false) ||
+          (event.phone?.toLowerCase().includes(q) ?? false) ||
+          (event.vehicle?.toLowerCase().includes(q) ?? false) ||
+          (event.token?.toLowerCase().includes(q) ?? false)
+        )
+      },
+    )
     const map = new Map<string, ScanEvent[]>()
     for (const event of filtered) {
       const key = new Date(event.at).toDateString()
@@ -34,7 +47,7 @@ export default function HistoryPage() {
       else map.set(key, [event])
     }
     return Array.from(map.entries())
-  }, [scans, filter])
+  }, [scans, filter, query])
 
   const dayLabel = (key: string) => {
     const date = new Date(key)
@@ -50,6 +63,16 @@ export default function HistoryPage() {
     <PullToRefresh onRefresh={async () => { await refresh() }}>
       <div className="px-page py-4 lg:mx-auto lg:max-w-3xl lg:py-7">
         <p className="text-sm text-navy-500 dark:text-navy-200">{t('history.subtitle')}</p>
+
+        <div className="mt-3">
+          <TextInput
+            label=""
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by name, phone, vehicle, or pass..."
+            icon={Search}
+          />
+        </div>
 
         {pendingCount > 0 && (
           <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-500/25 dark:bg-blue-500/10">

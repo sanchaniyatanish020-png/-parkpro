@@ -2,10 +2,14 @@ import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   Banknote,
+  Bike,
+  Car,
+  Check,
   Copy,
   CreditCard,
   Download,
   MessageCircle,
+  Pencil,
   Phone,
   Printer,
   QrCode,
@@ -13,13 +17,27 @@ import {
   Smartphone,
   Ticket,
   Trash2,
+  Truck,
+  Zap,
 } from 'lucide-react'
-import type { PayMode } from '@/types'
+import type { PayMode, VehicleType } from '@/types'
 import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
 import { useSettings } from '@/state/SettingsContext'
 import { useToast } from '@/state/ToastContext'
-import { Avatar, Button, EmptyState, KeyValue, PassStatusBadge, Segmented, Skeleton } from '@/components/ui'
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  KeyValue,
+  PassStatusBadge,
+  PhoneInput,
+  PlateInput,
+  Segmented,
+  Skeleton,
+  TextareaInput,
+  TextInput,
+} from '@/components/ui'
 import { Sheet } from '@/components/Sheet'
 import { UpiPaySheet } from '@/components/UpiPaySheet'
 import { PassCard } from '@/components/PassCard'
@@ -41,7 +59,8 @@ export default function PassDetailPage() {
   const { id } = useParams<{ id: string }>()
   const { can } = useAuth()
   const canManagePasses = can('managePasses')
-  const { passes, ready, renewPass, deletePass } = useData()
+  const canEditDeleteModify = can('editDeleteModify')
+  const { passes, ready, updatePass, renewPass, deletePass } = useData()
   const { t, lang, settings } = useSettings()
   const { toast } = useToast()
   const navigate = useNavigate()
@@ -56,6 +75,15 @@ export default function PassDetailPage() {
   const [saving, setSaving] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
+  const [editVehicle, setEditVehicle] = useState('')
+  const [editVehicleType, setEditVehicleType] = useState<VehicleType>('bike')
+  const [editCompanyName, setEditCompanyName] = useState('')
+  const [editNotes, setEditNotes] = useState('')
+  const [editError, setEditError] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
 
   const shareText = pass
     ? t('passes.shareText', {
@@ -148,11 +176,18 @@ export default function PassDetailPage() {
     if (ok) toast({ message: t('passes.copied'), tone: 'success' })
   }
 
+  const advanceCredit = pass ? Math.max(0, Math.round(((pass.paidAmount ?? pass.amount) - pass.amount) * 100) / 100) : 0
+  const netRenewPayable = preview ? Math.max(0, Math.round((preview.price - advanceCredit) * 100) / 100) : 0
+
   const submitRenew = async (transactionId?: string): Promise<boolean> => {
     if (!pass) return false
     setSaving(true)
     try {
-      const updated = await renewPass(pass, 'monthly', payment, { transactionId })
+      const updated = await renewPass(pass, 'monthly', payment, {
+        transactionId: netRenewPayable > 0 ? transactionId : undefined,
+        paidAmount: netRenewPayable,
+        paymentReceived: netRenewPayable > 0,
+      })
       vibrate(HAPTIC.success, settings.haptics)
       toast({ message: t('passes.renewed', { date: formatDate(updated.endDate, lang) }), tone: 'success' })
       setUpiOpen(false)
@@ -168,7 +203,7 @@ export default function PassDetailPage() {
 
   const handleRenew = () => {
     if (!pass) return
-    if (payment === 'upi') {
+    if (netRenewPayable > 0 && payment === 'upi') {
       setRenewOpen(false)
       setUpiOpen(true)
       return
@@ -304,6 +339,7 @@ export default function PassDetailPage() {
             </h3>
             <div className="divide-y divide-navy-100 dark:divide-white/10">
               <KeyValue label={t('passes.token')} value={<span className="font-mono">{pass.token}</span>} />
+              <KeyValue label="Company" value={pass.companyName || '-'} />
               <KeyValue label={t('passes.plan')} value={planLabel(pass.plan, t)} />
               <KeyValue label={t('walkin.type')} value={t(`vehicle_${pass.vehicleType}`)} />
               <KeyValue
@@ -336,19 +372,42 @@ export default function PassDetailPage() {
             </div>
           )}
 
-          {canManagePasses && (
+          {(canManagePasses || canEditDeleteModify) && (
             <div className="mt-4 flex gap-2">
-              <Button variant="navy" full icon={RefreshCw} onClick={openRenew} className="min-h-[48px]">
-                {t('passes.renew')}
-              </Button>
-              <Button
-                variant="ghost"
-                icon={Trash2}
-                onClick={() => setDeleteOpen(true)}
-                className="min-h-[48px] shrink-0 px-4 text-[#B91C1C] dark:text-[#FCA5A5]"
-              >
-                {t('action.delete')}
-              </Button>
+              {canManagePasses && (
+                <Button variant="navy" full icon={RefreshCw} onClick={openRenew} className="min-h-[48px]">
+                  {t('passes.renew')}
+                </Button>
+              )}
+              {canEditDeleteModify && (
+                <>
+                  <Button
+                    variant="ghost"
+                    icon={Pencil}
+                    onClick={() => {
+                      setEditName(pass.name)
+                      setEditPhone(pass.phone)
+                      setEditVehicle(pass.vehicle)
+                      setEditVehicleType(pass.vehicleType)
+                      setEditCompanyName(pass.companyName ?? '')
+                      setEditNotes(pass.notes ?? '')
+                      setEditError('')
+                      setEditOpen(true)
+                    }}
+                    className="min-h-[48px] shrink-0 px-4"
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    icon={Trash2}
+                    onClick={() => setDeleteOpen(true)}
+                    className="min-h-[48px] shrink-0 px-4 text-[#B91C1C] dark:text-[#FCA5A5]"
+                  >
+                    {t('action.delete')}
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -364,10 +423,11 @@ export default function PassDetailPage() {
             full
             loading={saving}
             onClick={handleRenew}
-            icon={payment === 'upi' ? QrCode : RefreshCw}
+            icon={netRenewPayable > 0 && payment === 'upi' ? QrCode : RefreshCw}
             className="min-h-[52px]"
           >
-            {payment === 'upi' ? t('upi.showQr') : t('action.renew')} · {formatMoney(preview?.price ?? 0, lang)}
+            {netRenewPayable > 0 && payment === 'upi' ? t('upi.showQr') : t('action.renew')} ·{' '}
+            {formatMoney(netRenewPayable, lang)}
           </Button>
         }
       >
@@ -396,30 +456,38 @@ export default function PassDetailPage() {
                 {preview ? formatMoney(preview.price, lang) : '—'} · {t('passes.proratedHint')}
               </span>
             </div>
-          </div>
-
-          <div>
-            <p className="label">{t('common.amount')}</p>
-            <Segmented
-              ariaLabel={t('common.amount')}
-              value={payment}
-              onChange={setPayment}
-              options={[
-                { id: 'cash', label: t('pay.cash'), icon: Banknote },
-                { id: 'upi', label: t('pay.upi'), icon: Smartphone },
-                { id: 'card', label: t('pay.card'), icon: CreditCard },
-              ]}
-            />
-            {payment === 'upi' && (
-              <p className="mt-1.5 text-xs leading-snug text-navy-400 dark:text-navy-300">{t('upi.qrNext')}</p>
+            {advanceCredit > 0 && (
+              <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+                Advance / Jama Applied: <strong>−{formatMoney(advanceCredit, lang)}</strong> · Net Payable Now:{' '}
+                <strong>{formatMoney(netRenewPayable, lang)}</strong>
+              </div>
             )}
           </div>
+
+          {netRenewPayable > 0 && (
+            <div>
+              <p className="label">{t('common.amount')}</p>
+              <Segmented
+                ariaLabel={t('common.amount')}
+                value={payment}
+                onChange={setPayment}
+                options={[
+                  { id: 'cash', label: t('pay.cash'), icon: Banknote },
+                  { id: 'upi', label: t('pay.upi'), icon: Smartphone },
+                  { id: 'card', label: t('pay.card'), icon: CreditCard },
+                ]}
+              />
+              {payment === 'upi' && (
+                <p className="mt-1.5 text-xs leading-snug text-navy-400 dark:text-navy-300">{t('upi.qrNext')}</p>
+              )}
+            </div>
+          )}
         </div>
       </Sheet>
 
       <UpiPaySheet
         open={upiOpen}
-        amount={preview?.price ?? 0}
+        amount={netRenewPayable}
         note={t('upi.noteRenew', { vehicle: formatPlate(pass.vehicle) })}
         confirmLabel={t('upi.confirmRenew')}
         busy={saving}
@@ -450,6 +518,118 @@ export default function PassDetailPage() {
         <div className="rounded-2xl bg-[#FEF2F2] p-4 text-sm text-[#991B1B] dark:bg-[#DC2626]/10 dark:text-[#FCA5A5]">
           <p className="font-semibold">{pass.name}</p>
           <p className="mt-0.5 font-mono text-xs">{formatPlate(pass.vehicle)} · {pass.token}</p>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={editOpen}
+        onClose={() => (savingEdit ? undefined : setEditOpen(false))}
+        title="Edit Pass"
+        subtitle={pass.token}
+        footer={
+          <div className="flex gap-2">
+            <Button variant="ghost" full onClick={() => setEditOpen(false)} disabled={savingEdit} className="min-h-[48px]">
+              {t('action.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              full
+              loading={savingEdit}
+              icon={Check}
+              onClick={async () => {
+                if (editName.trim().length < 2) {
+                  setEditError('Enter customer name')
+                  return
+                }
+                setEditError('')
+                setSavingEdit(true)
+                try {
+                  await updatePass({
+                    ...pass,
+                    name: editName.trim(),
+                    phone: editPhone.trim(),
+                    vehicle: editVehicle.trim().toUpperCase(),
+                    vehicleType: editVehicleType,
+                    companyName: editCompanyName.trim() || undefined,
+                    notes: editNotes.trim() || undefined,
+                  })
+                  toast({ message: 'Pass updated', tone: 'success' })
+                  setEditOpen(false)
+                } catch (error) {
+                  const msg = error instanceof Error ? error.message : t('toast.error')
+                  setEditError(msg)
+                  toast({ message: msg, tone: 'error' })
+                } finally {
+                  setSavingEdit(false)
+                }
+              }}
+              className="min-h-[48px]"
+            >
+              Save Changes
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <TextInput
+            label={t('passes.name')}
+            required
+            value={editName}
+            onChange={(e) => {
+              setEditName(e.target.value)
+              if (editError) setEditError('')
+            }}
+          />
+          <PhoneInput
+            label={t('passes.phone')}
+            required
+            value={editPhone}
+            onChange={(e) => {
+              setEditPhone(e.target.value)
+              if (editError) setEditError('')
+            }}
+          />
+          <PlateInput
+            label={t('passes.vehicle')}
+            required
+            value={editVehicle}
+            onValueChange={(value) => {
+              setEditVehicle(value.toUpperCase())
+              if (editError) setEditError('')
+            }}
+          />
+          <div>
+            <p className="label">{t('passes.vehicleType')}</p>
+            <Segmented<VehicleType>
+              ariaLabel={t('passes.vehicleType')}
+              value={editVehicleType}
+              onChange={setEditVehicleType}
+              options={[
+                { id: 'bike', label: t('vehicle_bike'), icon: Bike },
+                { id: 'car', label: t('vehicle_car'), icon: Car },
+                { id: 'suv', label: t('vehicle_suv'), icon: Truck },
+                { id: 'ev', label: t('vehicle_ev'), icon: Zap },
+              ]}
+            />
+          </div>
+          <TextInput
+            label="Company Name"
+            value={editCompanyName}
+            onChange={(e) => setEditCompanyName(e.target.value)}
+            placeholder="e.g. Reliance, TCS"
+            optionalLabel={t('common.optional')}
+          />
+          <TextareaInput
+            label={t('passes.notes')}
+            value={editNotes}
+            onChange={(e) => setEditNotes(e.target.value)}
+            optionalLabel={t('common.optional')}
+          />
+          {editError && (
+            <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400">
+              {editError}
+            </p>
+          )}
         </div>
       </Sheet>
     </div>

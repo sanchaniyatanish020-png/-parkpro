@@ -48,6 +48,7 @@
    sudo ln -s /etc/nginx/sites-available/parkpro.conf /etc/nginx/sites-enabled/
    sudo nginx -t && sudo systemctl reload nginx
    sudo certbot --nginx -d yourdomain.com
+   sudo certbot renew --dry-run
    ```
 
 ## 2. Database Persistence on Render
@@ -70,17 +71,20 @@ npm run backup
 ```
 Or execute Node.js directly:
 ```bash
-node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.env.DB_PATH || 'data/parkpro.db'); db.exec(\"VACUUM INTO 'backup-parkpro.db'\");"
+DB_PATH=/var/lib/parkpro/parkpro.db node scripts/backup-sqlite.mjs
 ```
+The script validates the source with `PRAGMA quick_check`, creates a consistent snapshot with `VACUUM INTO`, verifies the backup, and keeps the newest 14 snapshots by default. Set `BACKUP_RETENTION` to change the retention count.
 
 ## 4. Daily Backup (Cron)
 Set up a daily automated cron job on your VPS to create a clean database snapshot every day at 2:00 AM:
 ```bash
+sudo mkdir -p /var/backups/parkpro
+sudo chown $USER:$USER /var/backups/parkpro
 crontab -e
 ```
 Add the following line:
 ```cron
-0 2 * * * cd /var/www/parkpro && /usr/bin/npm run backup >> /var/log/parkpro-backup.log 2>&1
+0 2 * * * cd /var/www/parkpro && DB_PATH=/var/lib/parkpro/parkpro.db BACKUP_DIR=/var/backups/parkpro /usr/bin/npm run backup >> /var/log/parkpro-backup.log 2>&1
 ```
 
 > [!IMPORTANT]
@@ -90,7 +94,7 @@ Add the following line:
 1. Stop the ParkPro server (`pm2 stop parkpro` or `Ctrl+C`).
 2. Replace the database (e.g., `/var/lib/parkpro/parkpro.db` or `data/parkpro.db`) and remove stale `-wal` and `-shm` files:
    ```bash
-   cp backups/parkpro-YYYY-MM-DD.sqlite /var/lib/parkpro/parkpro.db
+   cp /var/backups/parkpro/parkpro-YYYY-MM-DD.sqlite /var/lib/parkpro/parkpro.db
    rm -f /var/lib/parkpro/parkpro.db-wal /var/lib/parkpro/parkpro.db-shm
    ```
 3. Restart the server (`pm2 start parkpro` or `npm start`).

@@ -1,5 +1,6 @@
 import type {
   AuditLog,
+  LedgerPayment,
   Pass,
   ReminderChannel,
   ReminderRecord,
@@ -119,6 +120,7 @@ export interface BootstrapPayload {
   walkins: WalkIn[]
   logs: AuditLog[]
   reminders?: ReminderRecord[]
+  payments?: LedgerPayment[]
   at: string
 }
 
@@ -277,15 +279,15 @@ export const api = {
   eventTicket: () => request<{ ticket: string; expiresIn: number }>('/events/ticket', { method: 'POST' }),
 
   changePassword: (currentPassword: string, newPassword: string) =>
-    request<{ ok: true }>('/auth/password', {
+    request<{ ok: true; token: string }>('/auth/password', {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
 
   bootstrap: () => request<BootstrapPayload>('/bootstrap'),
 
-  createPass: (pass: Pass) =>
-    request<{ pass: Pass }>('/passes', { method: 'POST', body: JSON.stringify(pass) }),
+  createPass: (pass: Pass & { paymentReceived?: boolean; pricingMode?: 'prorated' | 'fixed' }) =>
+    request<{ pass: Pass; payment: LedgerPayment | null }>('/passes', { method: 'POST', body: JSON.stringify(pass) }),
 
   updatePass: (pass: Pass) =>
     request<{ pass: Pass }>(`/passes/${encodeURIComponent(pass.id)}`, {
@@ -293,15 +295,78 @@ export const api = {
       body: JSON.stringify(pass),
     }),
 
+  renewPass: (
+    id: string,
+    payload: {
+      renewalId: string
+      plan: Pass['plan']
+      paymentMode: Pass['paymentMode']
+      transactionId?: string
+      paidAmount?: number
+      paymentReceived?: boolean
+    },
+  ) =>
+    request<{ pass: Pass; payment: LedgerPayment | null }>(`/passes/${encodeURIComponent(id)}/renew`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  collectPassPayment: (
+    id: string,
+    payload: { amount: number; paymentMode: Pass['paymentMode']; transactionId?: string; note?: string },
+  ) =>
+    request<{ pass: Pass; payment: LedgerPayment }>(`/passes/${encodeURIComponent(id)}/collect-payment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  refundPassAdvance: (
+    id: string,
+    payload: { amount: number; paymentMode: Pass['paymentMode']; note?: string },
+  ) =>
+    request<{ pass: Pass; payment: LedgerPayment | null }>(`/passes/${encodeURIComponent(id)}/refund-advance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   deletePass: (id: string) => request<{ ok: true }>(`/passes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  deletePayment: (id: string) =>
+    request<{
+      ok: true
+      reversal: LedgerPayment | null
+      deletedWalkInId?: string
+      deletedPassId?: string
+      updatedPass?: Pass
+    }>(`/payments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  editPayment: (
+    id: string,
+    payload: {
+      amount: number
+      paymentMode: Pass['paymentMode']
+      transactionId?: string
+      name?: string
+      phone?: string
+      vehicle?: string
+    },
+  ) =>
+    request<{
+      ok: true
+      reversal: LedgerPayment | null
+      payment: LedgerPayment | null
+      updatedWalkIn?: WalkIn
+      updatedPass?: Pass
+    }>(`/payments/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   scan: (text: string, source: 'camera' | 'manual', eventId?: string) =>
     request<ScanResponse>('/scans/scan', { method: 'POST', body: JSON.stringify({ text, source, eventId }) }),
 
   createWalkIn: (walkIn: WalkIn) =>
-    request<{ walkin: WalkIn }>('/walkins', { method: 'POST', body: JSON.stringify(walkIn) }),
-
-  createLog: (log: AuditLog) => request<{ log: AuditLog }>('/logs', { method: 'POST', body: JSON.stringify(log) }),
+    request<{ walkin: WalkIn; payment: LedgerPayment | null }>('/walkins', { method: 'POST', body: JSON.stringify(walkIn) }),
 
   clearLogs: () => request<{ ok: true }>('/logs', { method: 'DELETE' }),
 
@@ -369,6 +434,12 @@ export const api = {
       body: JSON.stringify({ monthlySalary }),
     }),
 
+  setStaffPassword: (id: string, newPassword: string) =>
+    request<{ ok: true }>(`/staff/${encodeURIComponent(id)}/password`, {
+      method: 'PATCH',
+      body: JSON.stringify({ newPassword }),
+    }),
+
   addEmployeeLeave: (id: string, payload: { leaveDate: string; leaveType: 'full' | 'half'; reason?: string }) =>
     request<{ leave: EmployeeLeave }>(`/staff/${encodeURIComponent(id)}/leaves`, {
       method: 'POST',
@@ -409,7 +480,7 @@ export const api = {
     ),
 
   sync: (payload: { scans: ScanEvent[]; walkins: WalkIn[] }) =>
-    request<{ scans: number; walkins: number; at: string; reconciledScans?: ScanEvent[] }>('/sync', {
+    request<{ scans: number; walkins: number; at: string; reconciledScans?: ScanEvent[]; reconciledWalkins?: WalkIn[] }>('/sync', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

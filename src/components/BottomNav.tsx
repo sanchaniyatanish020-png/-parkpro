@@ -13,6 +13,7 @@ import {
   MessageCircle,
   UserRoundPlus,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 import { Sheet } from '@/components/Sheet'
@@ -40,7 +41,8 @@ interface NavItem {
 export function BottomNav() {
   const { t, settings } = useSettings()
   const { role, name, permissions, can } = useAuth()
-  const { pendingCount } = useData()
+  const { pendingCount, passes } = useData()
+  const dueCount = passes.filter((p) => (p.paidAmount ?? p.amount) < p.amount).length
   const { pathname } = useLocation()
   const [moreOpen, setMoreOpen] = useState(false)
 
@@ -54,6 +56,9 @@ export function BottomNav() {
     : null
   const passesItem = can('passes')
     ? ({ to: '/admin/passes', icon: Ticket, label: t('nav.passes'), group: 'admin' } as NavItem)
+    : null
+  const duesItem = can('passes')
+    ? ({ to: '/admin/dues', icon: Wallet, label: t('nav.dues'), badge: dueCount > 0 ? dueCount : undefined, group: 'admin' } as NavItem)
     : null
   const remindersItem = can('passes')
     ? ({ to: '/admin/reminders', icon: MessageCircle, label: t('nav.reminders'), group: 'admin' } as NavItem)
@@ -86,6 +91,7 @@ export function BottomNav() {
     ? [
         ...pick(homeItem),
         ...pick(passesItem),
+        ...pick(duesItem),
         ...pick(remindersItem),
         ...pick(reportsItem),
         ...pick(employeesItem),
@@ -97,6 +103,7 @@ export function BottomNav() {
     : [
         ...pick(parkedItem),
         ...pick(passesItem),
+        ...pick(duesItem),
         ...pick(remindersItem),
         ...pick(walkinItem),
         ...pick(historyItem),

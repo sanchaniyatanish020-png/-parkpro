@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import '@/theme-bootstrap'
 import App from '@/App'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { SettingsProvider } from '@/state/SettingsContext'
@@ -33,7 +34,7 @@ if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' 
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       <SettingsProvider>
         <ToastProvider>
           <AuthProvider>

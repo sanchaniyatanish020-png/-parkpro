@@ -161,9 +161,8 @@ export default function SettingsPage() {
     await updateSite({ upiName: name })
   }
 
-  const handleSignOut = () => {
-    signOut()
-    navigate('/login', { replace: true })
+  const handleSignOut = async () => {
+    if (await signOut()) navigate('/login', { replace: true })
   }
 
   const permissionBadge =

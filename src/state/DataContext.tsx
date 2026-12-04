@@ -11,6 +11,7 @@ import {
 import type {
   AuditLog,
   Direction,
+  LedgerPayment,
   NewPassInput,
   NewWalkInInput,
   ParkedItem,
@@ -29,7 +30,7 @@ import { db } from '@/lib/db'
 import { api, ApiError, hasToken } from '@/lib/api'
 import { startLiveUpdates } from '@/lib/live'
 import { buildPaymentRecords } from '@/lib/payments'
-import { daysLeft, normalizePlate, passStatus, renewMonthEndAndPrice, uid } from '@/lib/utils'
+import { daysLeft, normalizePlate, passStatus, uid } from '@/lib/utils'
 import { useAuth } from '@/state/AuthContext'
 import { useToast } from '@/state/ToastContext'
 import { useSettings } from '@/state/SettingsContext'
@@ -44,6 +45,7 @@ interface DataContextValue {
   scans: ScanEvent[]
   walkins: WalkIn[]
   logs: AuditLog[]
+  payments: LedgerPayment[]
   reminders: ReminderRecord[]
   parked: ParkedItem[]
   expiring: Pass[]
@@ -55,8 +57,34 @@ interface DataContextValue {
   findPass: (query: string) => Pass | undefined
   scan: (text: string, source: ScanSource, eventId?: string) => Promise<ScanFeedback>
   createPass: (input: NewPassInput) => Promise<Pass>
-  renewPass: (pass: Pass, plan: PlanId, payment: PayMode, options?: { transactionId?: string }) => Promise<Pass>
+  updatePass: (pass: Pass) => Promise<Pass>
+  renewPass: (
+    pass: Pass,
+    plan: PlanId,
+    payment: PayMode,
+    options?: { transactionId?: string; paidAmount?: number; paymentReceived?: boolean },
+  ) => Promise<Pass>
+  collectPassPayment: (
+    passId: string,
+    payload: { amount: number; paymentMode: PayMode; transactionId?: string; note?: string },
+  ) => Promise<Pass>
+  refundPassAdvance: (
+    passId: string,
+    payload: { amount: number; paymentMode: PayMode; note?: string },
+  ) => Promise<Pass>
   deletePass: (id: string) => Promise<void>
+  deleteWrongPayment: (paymentId: string) => Promise<void>
+  editWrongPayment: (
+    paymentId: string,
+    payload: {
+      amount: number
+      paymentMode: PayMode
+      transactionId?: string
+      name?: string
+      phone?: string
+      vehicle?: string
+    },
+  ) => Promise<void>
   addWalkIn: (input: NewWalkInInput) => Promise<WalkIn>
   updateSite: (patch: {
     name?: string
@@ -88,6 +116,7 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | null>(null)
 
 const LAST_SYNC_KEY = 'parkpro.lastSync'
+const PENDING_SYNC_KEY = 'parkpro.pendingSync'
 
 function sortByAtDesc<T extends { at: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -97,11 +126,6 @@ function sortByAtDesc<T extends { at: string }>(items: T[]): T[] {
 function mergePending<T extends { id: string; synced: boolean }>(cached: T[], remote: T[]): T[] {
   const remoteIds = new Set(remote.map((item) => item.id))
   return [...cached.filter((item) => !item.synced && !remoteIds.has(item.id)), ...remote]
-}
-
-function mergeLogs(cached: AuditLog[], remote: AuditLog[]): AuditLog[] {
-  const remoteIds = new Set(remote.map((log) => log.id))
-  return [...cached.filter((log) => !remoteIds.has(log.id)), ...remote]
 }
 
 function preferPass(a: Pass, b: Pass, now: Date): Pass {
@@ -147,12 +171,14 @@ function tokenFromPayload(text: string): string {
 export function DataProvider({ children }: { children: ReactNode }) {
   const { settings, update, t } = useSettings()
   const { toast } = useToast()
-  const { name: collectorName, username: collectorUsername } = useAuth()
+  const { name: collectorName, username: collectorUsername, userId, role, permissions, can } = useAuth()
+  const permissionFingerprint = `${role}:${JSON.stringify(permissions)}`
 
   const [passes, setPasses] = useState<Pass[]>([])
   const [scans, setScans] = useState<ScanEvent[]>([])
   const [walkins, setWalkins] = useState<WalkIn[]>([])
   const [logs, setLogs] = useState<AuditLog[]>([])
+  const [payments, setPayments] = useState<LedgerPayment[]>([])
   const [reminders, setReminders] = useState<ReminderRecord[]>([])
   const [ready, setReady] = useState(false)
   const [bootError, setBootError] = useState(false)
@@ -161,8 +187,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [browserOnline, setBrowserOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   )
+  const [serverReachable, setServerReachable] = useState(true)
 
-  const online = browserOnline && !settings.simulateOffline
+  const online = browserOnline && serverReachable && !settings.simulateOffline
   const onlineRef = useRef(online)
   onlineRef.current = online
   const passesRef = useRef(passes)
@@ -173,6 +200,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   walkinsRef.current = walkins
   const logsRef = useRef(logs)
   logsRef.current = logs
+  const paymentsRef = useRef(payments)
+  paymentsRef.current = payments
   const inFlightScansRef = useRef(new Map<string, Promise<ScanFeedback>>())
 
   const pendingCount = useMemo(
@@ -182,21 +211,40 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const pendingRef = useRef(pendingCount)
   pendingRef.current = pendingCount
 
+  useEffect(() => {
+    try {
+      if (pendingCount > 0) localStorage.setItem(PENDING_SYNC_KEY, String(pendingCount))
+      else localStorage.removeItem(PENDING_SYNC_KEY)
+    } catch {
+      /* the in-memory queue count still works when storage is blocked */
+    }
+  }, [pendingCount])
+
   const hydrate = useCallback(async () => {
     if (!hasToken()) return
-    const payload = await api.bootstrap()
+    let payload: Awaited<ReturnType<typeof api.bootstrap>>
+    try {
+      payload = await api.bootstrap()
+      setServerReachable(true)
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) setServerReachable(false)
+      throw error
+    }
     const nextScans = sortByAtDesc(mergePending(scansRef.current, payload.scans))
     const nextWalkins = sortByAtDesc(mergePending(walkinsRef.current, payload.walkins))
-    const nextLogs = sortByAtDesc(mergeLogs(logsRef.current, payload.logs))
+    const nextLogs = sortByAtDesc(payload.logs)
+    const nextPayments = payload.payments ?? []
 
     passesRef.current = payload.passes
     scansRef.current = nextScans
     walkinsRef.current = nextWalkins
     logsRef.current = nextLogs
+    paymentsRef.current = nextPayments
     setPasses(payload.passes)
     setScans(nextScans)
     setWalkins(nextWalkins)
     setLogs(nextLogs)
+    setPayments(nextPayments)
     setReminders(payload.reminders ?? [])
     update({
       siteName: payload.site.name,
@@ -231,8 +279,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       db.replaceScans(nextScans),
       db.replaceWalkIns(nextWalkins),
       db.replaceLogs(nextLogs),
+      db.replacePayments(nextPayments),
+      db.putMeta('reminders', payload.reminders ?? []),
+      db.putMeta('snapshot', { permissions: permissionFingerprint, at: payload.at }),
     ]).catch(() => undefined)
-  }, [update])
+  }, [update, permissionFingerprint])
 
   const addLog = useCallback(async (entry: Omit<AuditLog, 'id' | 'at'> & { at?: string }) => {
     const log: AuditLog = {
@@ -245,7 +296,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
     setLogs((prev) => [log, ...prev])
     void db.putLog(log)
-    if (onlineRef.current) void api.createLog(log).catch(() => undefined)
     return log
   }, [])
 
@@ -432,20 +482,38 @@ export function DataProvider({ children }: { children: ReactNode }) {
         startDate: input.startDate,
         endDate: input.endDate,
         amount: input.amount,
+        paymentStatus:
+          input.paymentReceived === false
+            ? 'pending'
+            : (input.paidAmount ?? input.amount) >= input.amount
+              ? 'paid'
+              : (input.paidAmount ?? 0) > 0
+                ? 'partial'
+                : 'pending',
+        paidAmount: input.paymentReceived === false ? 0 : (input.paidAmount ?? input.amount),
         paymentMode: input.paymentMode ?? 'cash',
-        transactionId: input.transactionId?.trim() || undefined,
+        transactionId: input.paymentReceived === false ? undefined : input.transactionId?.trim() || undefined,
         collectedBy: collectorName || undefined,
         collectedByUsername: collectorUsername || undefined,
         slot: input.slot?.trim() || undefined,
+        companyName: input.companyName?.trim() || undefined,
         notes: input.notes?.trim() || undefined,
         photo: input.photo,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       }
-      const response = await api.createPass(pass)
+      const response = await api.createPass({
+        ...pass,
+        paymentReceived: input.paymentReceived ?? true,
+        pricingMode: input.pricingMode ?? 'prorated',
+      })
       const savedPass = response.pass ?? pass
       setPasses((prev) => [savedPass, ...prev])
       void db.putPass(savedPass)
+      if (response.payment) {
+        setPayments((prev) => [response.payment!, ...prev.filter((item) => item.id !== response.payment!.id)])
+        void db.putPayment(response.payment)
+      }
       await addLog({
         kind: 'pass',
         message: `New ${input.plan.replace('_', ' ')} pass · ${savedPass.name} · ${savedPass.vehicle} · ₹${input.amount} (${savedPass.paymentMode})`,
@@ -457,42 +525,43 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [passes, addLog, collectorName, collectorUsername],
   )
 
+  const updatePass = useCallback(async (pass: Pass): Promise<Pass> => {
+    const result = await api.updatePass(pass)
+    const saved = result.pass ?? pass
+    setPasses((prev) => prev.map((p) => (p.id === saved.id ? saved : p)))
+    void db.putPass(saved)
+    return saved
+  }, [])
+
   const renewPass = useCallback(
     async (
       pass: Pass,
       plan: PlanId,
       payment: PayMode,
-      options?: { transactionId?: string },
+      options?: { transactionId?: string; paidAmount?: number; paymentReceived?: boolean },
     ): Promise<Pass> => {
-      const now = new Date()
-      const vehicleRate =
-        pass.vehicleType === 'suv'
-          ? settings.rateSuv
-          : pass.vehicleType === 'bike'
-            ? settings.rateBike
-            : pass.vehicleType === 'ev'
-              ? settings.rateEv
-              : settings.rateCar
-      const { end, price } = renewMonthEndAndPrice(pass.endDate, now, vehicleRate || settings.monthlyRate)
-      const updated: Pass = {
-        ...pass,
+      const result = await api.renewPass(pass.id, {
+        renewalId: uid('renew_'),
         plan,
-        endDate: end.toISOString(),
-        amount: pass.amount + price,
         paymentMode: payment,
-        transactionId: options?.transactionId ?? pass.transactionId,
-        updatedAt: now.toISOString(),
-      }
-      const result = await api.updatePass(updated)
+        transactionId: options?.transactionId,
+        paidAmount: options?.paidAmount,
+        paymentReceived: options?.paymentReceived,
+      })
       setPasses((prev) => prev.map((p) => (p.id === pass.id ? result.pass : p)))
       void db.putPass(result.pass)
+      if (result.payment) {
+        setPayments((prev) => [result.payment!, ...prev.filter((item) => item.id !== result.payment!.id)])
+        void db.putPayment(result.payment)
+      }
       await addLog({
         kind: 'pass',
-        message: `Renewed ${pass.name} · ${pass.vehicle} · monthly · ₹${price} (${payment})`,
+        message: `Renewed ${pass.name} · ${pass.vehicle} · monthly · ₹${result.payment?.amount ?? 0} (${payment})`,
         level: 'success',
         meta: {
           passId: pass.id,
-          amount: price,
+          renewalId: result.payment?.sourceId,
+          amount: result.payment?.amount ?? 0,
           payment,
           collectedBy: collectorName || undefined,
           collectedByUsername: collectorUsername || undefined,
@@ -500,7 +569,46 @@ export function DataProvider({ children }: { children: ReactNode }) {
       })
       return result.pass
     },
-    [addLog, collectorName, collectorUsername, settings.monthlyRate, settings.rateCar, settings.rateSuv, settings.rateBike, settings.rateEv],
+    [addLog, collectorName, collectorUsername],
+  )
+
+  const collectPassPayment = useCallback(
+    async (
+      passId: string,
+      payload: { amount: number; paymentMode: PayMode; transactionId?: string; note?: string },
+    ): Promise<Pass> => {
+      const result = await api.collectPassPayment(passId, payload)
+      setPasses((prev) => prev.map((p) => (p.id === passId ? result.pass : p)))
+      void db.putPass(result.pass)
+      if (result.payment) {
+        setPayments((prev) => [result.payment, ...prev.filter((item) => item.id !== result.payment.id)])
+        void db.putPayment(result.payment)
+      }
+      return result.pass
+    },
+    [],
+  )
+
+  const refundPassAdvance = useCallback(
+    async (passId: string, payload: { amount: number; paymentMode: PayMode; note?: string }): Promise<Pass> => {
+      const result = await api.refundPassAdvance(passId, payload)
+      setPasses((prev) => prev.map((p) => (p.id === passId ? result.pass : p)))
+      void db.putPass(result.pass)
+      if (result.payment) {
+        const enriched = {
+          ...result.payment,
+          customerName: result.pass.name,
+          phone: result.pass.phone,
+          vehicle: result.pass.vehicle,
+          vehicleType: result.pass.vehicleType,
+          photo: result.pass.photo,
+        }
+        setPayments((prev) => [enriched, ...prev.filter((item) => item.id !== enriched.id)])
+        void db.putPayment(enriched)
+      }
+      return result.pass
+    },
+    [],
   )
 
   const deletePass = useCallback(
@@ -514,6 +622,70 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     },
     [passes, addLog],
+  )
+
+  const deleteWrongPayment = useCallback(async (paymentId: string) => {
+    const result = await api.deletePayment(paymentId)
+    if (result.reversal) {
+      setPayments((prev) => [result.reversal!, ...prev.filter((item) => item.id !== result.reversal!.id)])
+      void db.putPayment(result.reversal)
+    }
+    if (result.deletedWalkInId) {
+      setWalkins((prev) => prev.filter((w) => w.id !== result.deletedWalkInId))
+    }
+    if (result.deletedPassId) {
+      setPasses((prev) => prev.filter((p) => p.id !== result.deletedPassId))
+      void db.deletePass(result.deletedPassId)
+    } else if (result.updatedPass) {
+      setPasses((prev) => prev.map((p) => (p.id === result.updatedPass!.id ? result.updatedPass! : p)))
+      void db.putPass(result.updatedPass)
+    }
+  }, [])
+
+  const editWrongPayment = useCallback(
+    async (
+      paymentId: string,
+      payload: {
+        amount: number
+        paymentMode: PayMode
+        transactionId?: string
+        name?: string
+        phone?: string
+        vehicle?: string
+      },
+    ) => {
+      const result = await api.editPayment(paymentId, payload)
+      const enrichedPayment = result.payment
+        ? {
+            ...result.payment,
+            customerName: result.updatedWalkIn?.name ?? result.updatedPass?.name ?? result.payment.customerName,
+            phone: result.updatedWalkIn?.phone ?? result.updatedPass?.phone ?? result.payment.phone,
+            vehicle: result.updatedWalkIn?.vehicle ?? result.updatedPass?.vehicle ?? result.payment.vehicle,
+            vehicleType:
+              result.updatedWalkIn?.vehicleType ?? result.updatedPass?.vehicleType ?? result.payment.vehicleType,
+            photo: result.updatedWalkIn?.photo ?? result.updatedPass?.photo ?? result.payment.photo,
+          }
+        : null
+      setPayments((prev) => {
+        const next = prev.filter(
+          (item) =>
+            item.id !== (result.reversal?.id ?? '') && item.id !== (enrichedPayment?.id ?? ''),
+        )
+        if (enrichedPayment) next.unshift(enrichedPayment)
+        if (result.reversal) next.unshift(result.reversal)
+        return next
+      })
+      if (result.reversal) void db.putPayment(result.reversal)
+      if (enrichedPayment) void db.putPayment(enrichedPayment)
+      if (result.updatedWalkIn) {
+        setWalkins((prev) => prev.map((w) => (w.id === result.updatedWalkIn!.id ? result.updatedWalkIn! : w)))
+      }
+      if (result.updatedPass) {
+        setPasses((prev) => prev.map((p) => (p.id === result.updatedPass!.id ? result.updatedPass! : p)))
+        void db.putPass(result.updatedPass)
+      }
+    },
+    [],
   )
 
   const addWalkIn = useCallback(
@@ -538,6 +710,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         try {
           const response = await api.createWalkIn(entry)
           if (response.walkin) savedEntry = response.walkin
+          if (response.payment) {
+            setPayments((prev) => [response.payment!, ...prev.filter((item) => item.id !== response.payment!.id)])
+            void db.putPayment(response.payment)
+          }
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 0) throw error
           savedEntry = { ...entry, synced: false }
@@ -585,6 +761,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           pendingWalkins.slice(index * 500, (index + 1) * 500),
         )
         const canonicalScans = new Map<string, ScanEvent>()
+        const canonicalWalkins = new Map<string, WalkIn>()
         let syncedAt = new Date().toISOString()
         const batchCount = Math.max(scanChunks.length, walkinChunks.length)
         for (let index = 0; index < batchCount; index += 1) {
@@ -594,11 +771,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (result.scans !== scans.length || result.walkins !== walkins.length) {
             throw new Error(t('toast.syncIncomplete'))
           }
-          const returnedIds = new Set(result.reconciledScans?.map((scan) => scan.id) ?? [])
-          if (scans.some((scan) => !returnedIds.has(scan.id))) {
+          const returnedScanIds = new Set(result.reconciledScans?.map((scan) => scan.id) ?? [])
+          if (scans.some((scan) => !returnedScanIds.has(scan.id))) {
+            throw new Error(t('toast.syncIncomplete'))
+          }
+          const returnedWalkinIds = new Set(result.reconciledWalkins?.map((walkin) => walkin.id) ?? [])
+          if (walkins.some((walkin) => !returnedWalkinIds.has(walkin.id))) {
             throw new Error(t('toast.syncIncomplete'))
           }
           result.reconciledScans?.forEach((scan) => canonicalScans.set(scan.id, scan))
+          result.reconciledWalkins?.forEach((walkin) => canonicalWalkins.set(walkin.id, walkin))
           syncedAt = result.at
         }
 
@@ -609,7 +791,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
           scansRef.current.map((s) => (scanIds.has(s.id) ? canonicalScans.get(s.id) ?? { ...s, synced: true } : s)),
         )
         const nextWalkins = sortByAtDesc(
-          walkinsRef.current.map((w) => (walkinIds.has(w.id) ? { ...w, synced: true } : w)),
+          walkinsRef.current.map((w) =>
+            walkinIds.has(w.id) ? canonicalWalkins.get(w.id) ?? { ...w, synced: true } : w,
+          ),
         )
         scansRef.current = nextScans
         walkinsRef.current = nextWalkins
@@ -617,7 +801,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setWalkins(nextWalkins)
         void Promise.all([
           ...submittedScans.map((scan) => db.putScan(scan)),
-          ...pendingWalkins.map((walkin) => db.putWalkIn({ ...walkin, synced: true })),
+          ...pendingWalkins.map((walkin) =>
+            db.putWalkIn(canonicalWalkins.get(walkin.id) ?? { ...walkin, synced: true }),
+          ),
         ]).catch(() => undefined)
         setLastSync(syncedAt)
         try {
@@ -805,28 +991,66 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const bootedRef = useRef(false)
   useEffect(() => {
-    if (bootedRef.current) return
-    bootedRef.current = true
+    if (!browserOnline || settings.simulateOffline || serverReachable) return
+    let cancelled = false
+    const probe = async () => {
+      try {
+        await api.health()
+        if (!cancelled) setServerReachable(true)
+      } catch {
+        /* stay offline until the API responds again */
+      }
+    }
+    void probe()
+    const timer = window.setInterval(() => void probe(), 10_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [browserOnline, settings.simulateOffline, serverReachable])
+
+  const bootedKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!userId || !hasToken()) return
+    const bootKey = `${userId}:${permissionFingerprint}`
+    if (bootedKeyRef.current === bootKey) return
+    bootedKeyRef.current = bootKey
+    setReady(false)
     void (async () => {
       let cachedPasses: Pass[] = []
       let cachedScans: ScanEvent[] = []
       let cachedWalkins: WalkIn[] = []
       let cachedLogs: AuditLog[] = []
+      let cachedPayments: LedgerPayment[] = []
+      let cachedReminders: ReminderRecord[] = []
       let cacheAvailable = false
       try {
-        const cached = await Promise.all([
-          db.getPasses(),
-          db.getScans(),
-          db.getWalkIns(),
-          db.getLogs(),
-        ])
-        cachedPasses = cached[0]
-        cachedScans = cached[1]
-        cachedWalkins = cached[2]
-        cachedLogs = cached[3]
-        cacheAvailable = true
+        const [passesCache, scansCache, walkinsCache, logsCache, paymentsCache, remindersCache, snapshot] =
+          await Promise.all([
+            db.getPasses(),
+            db.getScans(),
+            db.getWalkIns(),
+            db.getLogs(),
+            db.getPayments(),
+            db.getMeta<ReminderRecord[]>('reminders'),
+            db.getMeta<{ permissions: string }>('snapshot'),
+          ])
+        if (snapshot?.permissions === permissionFingerprint) {
+          cachedPasses = can('passes') || can('managePasses') || can('scan') || can('parked') || can('history') || can('dashboard') || can('revenue') || can('reports')
+            ? passesCache
+            : []
+          cachedScans = can('scan') || can('parked') || can('history') || can('dashboard') || can('revenue') || can('reports')
+            ? scansCache
+            : []
+          cachedWalkins = can('walkin') || can('parked') || can('history') || can('dashboard') || can('revenue') || can('reports')
+            ? walkinsCache
+            : []
+          cachedLogs = can('employees') || can('dashboard') || can('revenue') || can('reports') ? logsCache : []
+          cachedPayments = can('dashboard') || can('revenue') || can('reports') ? paymentsCache : []
+          cachedReminders = can('passes') || can('managePasses') || can('dashboard') ? remindersCache ?? [] : []
+          cacheAvailable = true
+        }
       } catch {
         /* cache unavailable — the server copy must load before scanning is enabled */
       }
@@ -834,6 +1058,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       scansRef.current = sortByAtDesc(cachedScans)
       walkinsRef.current = sortByAtDesc(cachedWalkins)
       logsRef.current = sortByAtDesc(cachedLogs)
+      paymentsRef.current = [...cachedPayments].sort(
+        (a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
+      )
 
       let hydrated = false
       if (onlineRef.current && hasToken()) {
@@ -849,12 +1076,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setScans(scansRef.current)
         setWalkins(walkinsRef.current)
         setLogs(logsRef.current)
+        setPayments(cachedPayments)
+        setReminders(cachedReminders)
         setReady(true)
       } else if (!hydrated) {
         setBootError(true)
       }
     })()
-  }, [hydrate])
+  }, [hydrate, userId, permissionFingerprint, can])
 
   // Pull fresh data and flush the offline queue whenever connectivity returns.
   const prevOnline = useRef(online)
@@ -885,8 +1114,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const expiringCount = passes.filter((p) => passStatus(p, now) === 'expiring').length
     const expiredCount = passes.length - activePasses
     const walkinsToday = walkins.filter((w) => new Date(w.at).toDateString() === todayKey)
-    const allPayments = buildPaymentRecords({ passes, walkins, logs })
-    const todayPayments = allPayments.filter((item) => new Date(item.at).toDateString() === todayKey)
+    const pendingWalkinPayments: LedgerPayment[] = walkins
+      .filter((walkin) => !walkin.synced && walkin.amount > 0)
+      .map((walkin) => ({
+        id: `pending_${walkin.id}`,
+        sourceType: 'walkin',
+        sourceId: walkin.id,
+        entryType: 'payment',
+        amount: walkin.amount,
+        paymentMode: walkin.paymentMode ?? 'cash',
+        transactionId: walkin.transactionId,
+        collectedBy: walkin.collectedBy,
+        collectedByUsername: walkin.collectedByUsername,
+        occurredAt: walkin.at,
+        capturedAt: walkin.at,
+        receivedAt: walkin.receivedAt ?? walkin.at,
+        origin: 'offline_sync',
+        customerName: walkin.name,
+        phone: walkin.phone,
+        vehicle: walkin.vehicle,
+        vehicleType: walkin.vehicleType,
+        photo: walkin.photo,
+      }))
+    const allPaymentRecords = buildPaymentRecords([...payments, ...pendingWalkinPayments])
+    const todayPayments = allPaymentRecords.filter((item) => new Date(item.at).toDateString() === todayKey)
 
     let todayCashRevenue = 0
     let todayOnlineRevenue = 0
@@ -925,9 +1176,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       todayEntries,
       pending: pendingCount,
       totalPasses: passes.length,
-      totalRevenue: passes.reduce((sum, p) => sum + p.amount, 0) + walkins.reduce((sum, w) => sum + w.amount, 0),
+      totalRevenue: payments.reduce((sum, payment) => sum + payment.amount, 0),
     }
-  }, [passes, walkins, scans, logs, pendingCount, settings.capacity])
+  }, [passes, walkins, scans, payments, pendingCount, settings.capacity])
 
   const parked = useMemo<ParkedItem[]>(() => {
     const latest = new Map<string, ScanEvent>()
@@ -962,6 +1213,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       scans,
       walkins,
       logs,
+      payments,
       reminders,
       parked,
       expiring,
@@ -973,8 +1225,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       findPass,
       scan,
       createPass,
+      updatePass,
       renewPass,
+      collectPassPayment,
+      refundPassAdvance,
       deletePass,
+      deleteWrongPayment,
+      editWrongPayment,
       addWalkIn,
       updateSite,
       markReminder,
@@ -985,8 +1242,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       clearLogs,
     }),
     [
-      ready, bootError, retryBoot, passes, scans, walkins, logs, reminders, parked, expiring, finalStats, pendingCount, online, syncing, lastSync,
-      findPass, scan, createPass, renewPass, deletePass, addWalkIn, updateSite, markReminder, runReminders, syncNow,
+      ready, bootError, retryBoot, passes, scans, walkins, logs, payments, reminders, parked, expiring, finalStats, pendingCount, online, syncing, lastSync,
+      findPass, scan, createPass, updatePass, renewPass, collectPassPayment, refundPassAdvance, deletePass, deleteWrongPayment, editWrongPayment, addWalkIn, updateSite, markReminder, runReminders, syncNow,
       refresh, reset, clearLogs,
     ],
   )

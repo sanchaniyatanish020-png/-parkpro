@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/integration.test.ts tests/migrate.test.ts",
     "backup": "node scripts/backup-sqlite.mjs",
     "smoke": "node scripts/smoke-test.mjs",
     "db:reset": "tsx server/reset.ts",
@@ -24,6 +25,8 @@
     "clsx": "^2.1.1",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
+    "cross-env": "^10.1.0",
+    "exceljs": "^4.4.0",
     "express": "^4.22.3",
     "framer-motion": "^11.18.2",
     "html-to-image": "^1.11.13",
@@ -35,10 +38,10 @@
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.1",
+    "react-router-dom": "^7.18.7",
     "recharts": "^2.15.0",
     "tailwind-merge": "^2.6.0",
-    "xlsx": "^0.18.5"
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -53,13 +56,20 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.2.5",
-    "cross-env": "^10.1.0",
     "postcss": "^8.4.49",
-    "sharp": "^0.33.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^3.4.17",
-    "tsx": "^4.23.15",
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vite-plugin-pwa": "^0.21.1"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    },
+    "workbox-build": {
+      "glob": "^14.0.7",
+      "minimatch": "^11.0.9"
+    }
   }
 }

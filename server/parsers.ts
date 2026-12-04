@@ -44,9 +44,15 @@ export function parsePassBody(body: Record<string, unknown>, existing?: Pass): P
     startDate,
     endDate,
     amount: num(body.amount ?? existing?.amount ?? 0, 'Amount', { min: 0, max: 10_000_000 }),
+    paymentStatus: existing?.paymentStatus ?? 'paid',
+    paidAmount: existing?.paidAmount ?? 0,
     paymentMode: oneOf(body.paymentMode ?? existing?.paymentMode ?? 'cash', 'Payment mode', PAYMENT_MODES) as PaymentMode,
     transactionId: optionalStr(body.transactionId, 'Transaction ID', 80) ?? existing?.transactionId,
     slot: optionalStr(body.slot, 'Slot', 20) ?? existing?.slot,
+    companyName:
+      body.companyName !== undefined
+        ? optionalStr(body.companyName, 'Company name', 80)
+        : existing?.companyName,
     photo: optionalStr(body.photo, 'Photo', PHOTO_MAX) ?? existing?.photo,
     notes: optionalStr(body.notes, 'Notes', 300) ?? existing?.notes,
     createdAt: existing?.createdAt ?? optionalStr(body.createdAt, 'Created at', 40) ?? now,

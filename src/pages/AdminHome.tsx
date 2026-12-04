@@ -16,12 +16,15 @@ import {
   Gauge,
   IndianRupee,
   MessageCircle,
+  Pencil,
   Phone,
   Plus,
   ScanLine,
+  Search,
   Smartphone,
   Sparkles,
   Ticket,
+  Trash2,
   TrendingUp,
   UserRound,
   UserRoundPlus,
@@ -33,7 +36,8 @@ import { useAuth } from '@/state/AuthContext'
 import { useData } from '@/state/DataContext'
 import { useSettings } from '@/state/SettingsContext'
 import { useToast } from '@/state/ToastContext'
-import { Avatar, Badge, Button, Segmented, Skeleton } from '@/components/ui'
+import { Avatar, Badge, Button, Segmented, Skeleton, TextInput } from '@/components/ui'
+import type { PayMode } from '@/types'
 import { Sheet } from '@/components/Sheet'
 import { OccupancyMeter } from '@/components/OccupancyMeter'
 import { LoginSecurityCard } from '@/components/LoginSecurityCard'
@@ -58,10 +62,32 @@ export default function AdminHome() {
   const showDashboard = can('dashboard')
   const showRevenue = can('revenue')
   const showEmployees = can('employees')
-  const { stats, expiring, passes, walkins, ready, refresh, markReminder } = useData()
+  const { stats, expiring, passes, walkins, ready, refresh, markReminder, deleteWrongPayment, editWrongPayment } = useData()
   const { t, lang, settings } = useSettings()
   const { toast } = useToast()
   const [collectionTab, setCollectionTab] = useState<'all' | 'cash' | 'online' | null>(null)
+  const [collectionQuery, setCollectionQuery] = useState('')
+  const [editPaymentTarget, setEditPaymentTarget] = useState<{
+    id: string
+    customerName: string
+    kind: string
+  } | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
+  const [editVehicle, setEditVehicle] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [editMode, setEditMode] = useState<PayMode>('cash')
+  const [editTxId, setEditTxId] = useState('')
+  const [editError, setEditError] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<{
+    id: string
+    customerName: string
+    amount: number
+    kind: string
+    paymentMode: string
+  } | null>(null)
+  const [deletingPayment, setDeletingPayment] = useState(false)
   const [pendingLeaves, setPendingLeaves] = useState<PendingLeaveRequest[]>([])
   const [reviewingLeaveId, setReviewingLeaveId] = useState<string | null>(null)
 
@@ -99,10 +125,22 @@ export default function AdminHome() {
   }
 
   const filteredPayments = useMemo(() => {
-    if (!collectionTab || collectionTab === 'all') return stats.todayPayments
-    if (collectionTab === 'cash') return stats.todayPayments.filter((item) => item.paymentMode === 'cash')
-    return stats.todayPayments.filter((item) => item.paymentMode !== 'cash')
-  }, [stats.todayPayments, collectionTab])
+    const base =
+      !collectionTab || collectionTab === 'all'
+        ? stats.todayPayments
+        : collectionTab === 'cash'
+          ? stats.todayPayments.filter((item) => item.paymentMode === 'cash')
+          : stats.todayPayments.filter((item) => item.paymentMode !== 'cash')
+    const q = collectionQuery.trim().toLowerCase()
+    if (!q) return base
+    return base.filter(
+      (item) =>
+        item.customerName.toLowerCase().includes(q) ||
+        item.phone.toLowerCase().includes(q) ||
+        (item.vehicle?.toLowerCase().includes(q) ?? false) ||
+        (item.collectedBy?.toLowerCase().includes(q) ?? false),
+    )
+  }, [stats.todayPayments, collectionTab, collectionQuery])
 
   const collectorSummary = useMemo(() => {
     const map = new Map<string, { label: string; amount: number; count: number }>()
@@ -588,6 +626,13 @@ export default function AdminHome() {
           desktopFullscreen
         >
           <div className="space-y-4">
+            <TextInput
+              label=""
+              value={collectionQuery}
+              onChange={(e) => setCollectionQuery(e.target.value)}
+              placeholder="Search name, phone, vehicle, collector..."
+              icon={Search}
+            />
             <Segmented<'all' | 'cash' | 'online'>
               ariaLabel={t('admin.todayCollection')}
               value={collectionTab ?? 'all'}
@@ -653,21 +698,66 @@ export default function AdminHome() {
                           <span>{t('admin.collectedBy', { name: collectorLabel })}</span>
                         </p>
                       </div>
-                      <div className="shrink-0 text-right">
-                        <p className="font-mono text-sm font-bold text-navy-900 dark:text-white">
-                          {formatMoney(item.amount, lang)}
-                        </p>
-                        <span
-                          className={cn(
-                            'mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold',
-                            item.paymentMode === 'cash'
-                              ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]'
-                              : 'bg-blue-100 text-[#1E40AF] dark:bg-blue-500/20 dark:text-blue-300',
-                          )}
-                        >
-                          <PayIcon className="h-3 w-3" aria-hidden="true" />
-                          {t(`pay.${item.paymentMode}`)}
-                        </span>
+                      <div className="flex shrink-0 items-start gap-2 text-right">
+                        <div>
+                          <p className="font-mono text-sm font-bold text-navy-900 dark:text-white">
+                            {formatMoney(item.amount, lang)}
+                          </p>
+                          <span
+                            className={cn(
+                              'mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold',
+                              item.paymentMode === 'cash'
+                                ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#16A34A]/15 dark:text-[#86EFAC]'
+                                : 'bg-blue-100 text-[#1E40AF] dark:bg-blue-500/20 dark:text-blue-300',
+                            )}
+                          >
+                            <PayIcon className="h-3 w-3" aria-hidden="true" />
+                            {t(`pay.${item.paymentMode}`)}
+                          </span>
+                        </div>
+                        {role === 'owner' && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditPaymentTarget({
+                                  id: item.id,
+                                  customerName: item.customerName,
+                                  kind: kindLabel,
+                                })
+                                setEditName(item.customerName)
+                                setEditPhone(item.phone)
+                                setEditVehicle(item.vehicle ?? '')
+                                setEditAmount(String(item.amount))
+                                setEditMode(item.paymentMode)
+                                setEditTxId(item.transactionId ?? '')
+                                setEditError('')
+                              }}
+                              className="flex h-8 w-8 items-center justify-center rounded-xl text-[#1868FE] transition hover:bg-blue-50 dark:text-sky-400 dark:hover:bg-sky-500/15"
+                              title="Edit entry / payment"
+                              aria-label={`Edit payment for ${item.customerName}`}
+                            >
+                              <Pencil className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeletePaymentTarget({
+                                  id: item.id,
+                                  customerName: item.customerName,
+                                  amount: item.amount,
+                                  kind: kindLabel,
+                                  paymentMode: t(`pay.${item.paymentMode}`),
+                                })
+                              }
+                              className="flex h-8 w-8 items-center justify-center rounded-xl text-red-500 transition hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-500/15"
+                              title="Delete wrong entry / payment"
+                              aria-label={`Delete wrong payment for ${item.customerName}`}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </li>
                   )
@@ -675,6 +765,189 @@ export default function AdminHome() {
               </ul>
             )}
           </div>
+        </Sheet>
+
+        <Sheet
+          open={Boolean(deletePaymentTarget)}
+          onClose={() => (deletingPayment ? undefined : setDeletePaymentTarget(null))}
+          title="Delete Wrong Entry / Payment"
+          subtitle={
+            deletePaymentTarget
+              ? `${deletePaymentTarget.customerName} · ${deletePaymentTarget.kind} (${deletePaymentTarget.paymentMode})`
+              : undefined
+          }
+          footer={
+            <div className="flex gap-2">
+              <Button
+                variant="ghost"
+                full
+                disabled={deletingPayment}
+                onClick={() => setDeletePaymentTarget(null)}
+                className="min-h-[48px]"
+              >
+                {t('action.cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                full
+                loading={deletingPayment}
+                icon={Trash2}
+                onClick={async () => {
+                  if (!deletePaymentTarget) return
+                  setDeletingPayment(true)
+                  try {
+                    await deleteWrongPayment(deletePaymentTarget.id)
+                    toast({
+                      message: `Deleted wrong entry (${formatMoney(deletePaymentTarget.amount, lang)})`,
+                      tone: 'success',
+                    })
+                    setDeletePaymentTarget(null)
+                  } catch (error) {
+                    toast({
+                      message: error instanceof ApiError ? error.message : 'Could not delete payment',
+                      tone: 'error',
+                    })
+                  } finally {
+                    setDeletingPayment(false)
+                  }
+                }}
+                className="min-h-[48px]"
+              >
+                {t('action.delete')}
+              </Button>
+            </div>
+          }
+        >
+          {deletePaymentTarget && (
+            <p className="text-sm leading-relaxed text-navy-600 dark:text-navy-200">
+              Are you sure you want to delete this wrong entry of{' '}
+              <strong className="font-mono text-navy-900 dark:text-white">
+                {formatMoney(deletePaymentTarget.amount, lang)}
+              </strong>
+              ? Today&apos;s collection total will decrease accordingly.
+            </p>
+          )}
+        </Sheet>
+
+        <Sheet
+          open={Boolean(editPaymentTarget)}
+          onClose={() => (savingEdit ? undefined : setEditPaymentTarget(null))}
+          title="Edit Entry / Payment"
+          subtitle={editPaymentTarget ? `${editPaymentTarget.customerName} · ${editPaymentTarget.kind}` : undefined}
+          footer={
+            <div className="flex gap-2">
+              <Button
+                variant="ghost"
+                full
+                disabled={savingEdit}
+                onClick={() => setEditPaymentTarget(null)}
+                className="min-h-[48px]"
+              >
+                {t('action.cancel')}
+              </Button>
+              <Button
+                variant="primary"
+                full
+                loading={savingEdit}
+                icon={Check}
+                onClick={async () => {
+                  if (!editPaymentTarget) return
+                  const amt = Number(editAmount)
+                  if (!Number.isFinite(amt) || amt <= 0) {
+                    setEditError('Enter a valid amount greater than 0')
+                    return
+                  }
+                  setEditError('')
+                  setSavingEdit(true)
+                  try {
+                    await editWrongPayment(editPaymentTarget.id, {
+                      amount: amt,
+                      paymentMode: editMode,
+                      transactionId: editMode === 'upi' ? editTxId.trim() || undefined : undefined,
+                      name: editName.trim() || undefined,
+                      phone: editPhone.trim() || undefined,
+                      vehicle: editVehicle.trim() || undefined,
+                    })
+                    toast({
+                      message: `Updated entry (${formatMoney(amt, lang)})`,
+                      tone: 'success',
+                    })
+                    setEditPaymentTarget(null)
+                  } catch (error) {
+                    const msg = error instanceof ApiError ? error.message : 'Could not update payment'
+                    setEditError(msg)
+                    toast({ message: msg, tone: 'error' })
+                  } finally {
+                    setSavingEdit(false)
+                  }
+                }}
+                className="min-h-[48px]"
+              >
+                Save Changes
+              </Button>
+            </div>
+          }
+        >
+          {editPaymentTarget && (
+            <div className="space-y-3.5">
+              <TextInput
+                label={t('passes.name')}
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextInput
+                  label={t('passes.phone')}
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                />
+                <TextInput
+                  label={t('passes.vehicle')}
+                  value={editVehicle}
+                  onChange={(e) => setEditVehicle(e.target.value.toUpperCase())}
+                />
+              </div>
+              <TextInput
+                label={t('passes.amount')}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                value={editAmount}
+                onChange={(e) => {
+                  setEditAmount(e.target.value)
+                  if (editError) setEditError('')
+                }}
+                icon={IndianRupee}
+              />
+              <div>
+                <p className="label">{t('admin.paymentMode')}</p>
+                <Segmented<PayMode>
+                  ariaLabel={t('admin.paymentMode')}
+                  value={editMode}
+                  onChange={setEditMode}
+                  options={[
+                    { id: 'cash', label: t('pay.cash'), icon: Banknote },
+                    { id: 'upi', label: t('pay.upi'), icon: Smartphone },
+                    { id: 'card', label: t('pay.card'), icon: CreditCard },
+                  ]}
+                />
+              </div>
+              {editMode === 'upi' && (
+                <TextInput
+                  label="UPI Transaction / Reference ID"
+                  value={editTxId}
+                  onChange={(e) => setEditTxId(e.target.value)}
+                  optionalLabel={t('common.optional')}
+                />
+              )}
+              {editError && (
+                <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400">
+                  {editError}
+                </p>
+              )}
+            </div>
+          )}
         </Sheet>
       </div>
     </PullToRefresh>

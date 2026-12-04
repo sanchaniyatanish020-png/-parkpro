@@ -16,6 +16,7 @@ const WhatsappRemindersPage = lazy(() => import('@/pages/WhatsappRemindersPage')
 const AdminHome = lazy(() => import('@/pages/AdminHome'))
 const PassesPage = lazy(() => import('@/pages/PassesPage'))
 const PassDetailPage = lazy(() => import('@/pages/PassDetailPage'))
+const PendingPaymentsPage = lazy(() => import('@/pages/PendingPaymentsPage'))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const EmployeesPage = lazy(() => import('@/pages/EmployeesPage'))
 
@@ -128,6 +129,14 @@ export default function App() {
             element={
               <RequirePermission permission="passes">
                 <PassDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/dues"
+            element={
+              <RequirePermission permission="passes">
+                <PendingPaymentsPage />
               </RequirePermission>
             }
           />

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import compression from 'compression'
@@ -9,12 +10,14 @@ import { broadcast, closeStreams } from './events'
 import { seedIfEmpty } from './seed'
 import { startReminderScheduler } from './reminders'
 import { HttpError } from './validate'
+import { logEvent } from './logger'
 import authRoutes from './routes/auth'
 import bootstrapRoutes from './routes/bootstrap'
 import demoRoutes from './routes/demo'
 import eventRoutes from './routes/events'
 import logRoutes from './routes/logs'
 import passRoutes from './routes/passes'
+import paymentRoutes from './routes/payments'
 import reminderRoutes from './routes/reminders'
 import scanRoutes from './routes/scans'
 import siteRoutes from './routes/site'
@@ -29,11 +32,35 @@ app.set('trust proxy', 1)
 app.disable('x-powered-by')
 
 app.use((_req, res, next) => {
+  const requestId = randomUUID()
+  res.locals.requestId = requestId
+  res.setHeader('X-Request-Id', requestId)
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('X-Frame-Options', 'SAMEORIGIN')
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()')
-  if (env.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  if (env.isProd) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "worker-src 'self' blob:",
+        "manifest-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "frame-ancestors 'self'",
+        "form-action 'self'",
+      ].join('; '),
+    )
+  }
   next()
 })
 
@@ -47,10 +74,15 @@ app.use(
 app.use(express.json({ limit: '12mb' }))
 
 app.use((req, res, next) => {
-  if (env.isProd) return next()
   const started = Date.now()
   res.on('finish', () => {
-    console.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`)
+    logEvent(res.statusCode >= 500 ? 'error' : 'info', 'http_request', {
+      requestId: res.locals.requestId,
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Date.now() - started,
+    })
   })
   next()
 })
@@ -67,13 +99,23 @@ app.use('/api', (req, res, next) => {
 })
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, demoLogin: env.demoLogin, uptime: Math.round(process.uptime()) })
+  try {
+    db.prepare('SELECT 1 AS ok').get()
+    res.json({ ok: true, database: 'ok', demoLogin: env.demoLogin, uptime: Math.round(process.uptime()) })
+  } catch (error) {
+    logEvent('error', 'health_check_failed', {
+      requestId: res.locals.requestId,
+      error: error instanceof Error ? error.message : 'unknown error',
+    })
+    res.status(503).json({ ok: false, database: 'unavailable' })
+  }
 })
 
 app.use('/api/auth', authRoutes)
 app.use('/api/events', eventRoutes)
 app.use('/api/bootstrap', bootstrapRoutes)
 app.use('/api/passes', passRoutes)
+app.use('/api/payments', paymentRoutes)
 app.use('/api/reminders', reminderRoutes)
 app.use('/api/scans', scanRoutes)
 app.use('/api/walkins', walkinRoutes)
@@ -110,7 +152,7 @@ if (existsSync(distDir)) {
     res.setHeader('Cache-Control', 'no-cache')
     res.sendFile(join(distDir, 'index.html'))
   })
-  console.info(`Serving built app from ${distDir}`)
+  logEvent('info', 'static_app_ready', { directory: distDir })
 }
 
 const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
@@ -122,27 +164,25 @@ const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
     res.status(413).json({ error: 'Upload is too large' })
     return
   }
-  console.error(error)
-  res.status(500).json({ error: 'Something went wrong on the server' })
+  logEvent('error', 'unhandled_request_error', {
+    requestId: res.locals.requestId,
+    error: error instanceof Error ? error.message : 'unknown error',
+    stack: error instanceof Error ? error.stack : undefined,
+  })
+  res.status(500).json({ error: 'Something went wrong on the server', requestId: res.locals.requestId })
 }
 app.use(errorHandler)
 
 const server = app.listen(env.port, () => {
-  console.info('')
-  console.info(`  ParkPro API ready on http://localhost:${env.port}`)
-  console.info(`  Database: ${env.dbPath}`)
+  logEvent('info', 'server_started', { port: env.port, node: process.version, pid: process.pid })
   if (env.demoLogin) {
-    console.info(
-      env.isProd
-        ? '  Demo login: enabled via POST /api/auth/demo'
-        : '  Demo login: admin / admin123 (owner) · staff / staff123 (gate)',
-    )
+    logEvent('warn', 'demo_login_enabled', { production: env.isProd })
   }
-  console.info('')
   startReminderScheduler()
 })
 
 function shutdown() {
+  logEvent('info', 'server_stopping', { signal: 'shutdown' })
   closeStreams()
   server.close(() => {
     db.close()

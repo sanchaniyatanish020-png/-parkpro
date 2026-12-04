@@ -1,31 +1,49 @@
-import type { AuditLog, Pass, ScanEvent, WalkIn } from '@/types'
+import type { AuditLog, LedgerPayment, Pass, ScanEvent, WalkIn } from '@/types'
 
-/** Offline cache. The Express API owns the data; IndexedDB keeps a mirror for gate work without signal. */
-const DB_NAME = 'parkpro-cache'
-const DB_VERSION = 1
+const DB_VERSION = 2
+const STORES = ['passes', 'scans', 'walkins', 'logs', 'payments', 'metadata'] as const
 
+let cacheIdentity: string | null = null
+let dbName = 'parkpro-cache-v2-empty'
 let dbPromise: Promise<IDBDatabase> | null = null
+let activeDatabase: IDBDatabase | null = null
 
-// Drop the pre-backend demo database once so stale local-only data does not leak in.
 try {
   indexedDB.deleteDatabase('parkpro')
+  indexedDB.deleteDatabase('parkpro-cache')
 } catch {
   /* older browser or private mode — nothing to clean */
 }
 
+export function configureCacheIdentity(identity: string | null): void {
+  const nextIdentity = identity?.trim() || null
+  if (nextIdentity === cacheIdentity) return
+  activeDatabase?.close()
+  activeDatabase = null
+  dbPromise = null
+  cacheIdentity = nextIdentity
+  const safeIdentity = (nextIdentity ?? 'empty').replace(/[^a-z0-9_-]/gi, '_')
+  dbName = `parkpro-cache-v2-${safeIdentity}`
+}
+
 function openDatabase(): Promise<IDBDatabase> {
+  if (!cacheIdentity) return Promise.reject(new Error('No authenticated cache identity'))
   if (dbPromise) return dbPromise
   dbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = indexedDB.open(dbName, DB_VERSION)
     request.onupgradeneeded = () => {
       const database = request.result
-      for (const store of ['passes', 'scans', 'walkins', 'logs']) {
+      for (const store of STORES) {
         if (!database.objectStoreNames.contains(store)) {
-          database.createObjectStore(store, { keyPath: 'id' })
+          database.createObjectStore(store, { keyPath: store === 'metadata' ? 'key' : 'id' })
         }
       }
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      activeDatabase = request.result
+      activeDatabase.onversionchange = () => activeDatabase?.close()
+      resolve(request.result)
+    }
     request.onerror = () => reject(request.error)
   })
   return dbPromise
@@ -84,7 +102,17 @@ export const db = {
   clearLogs: () => clearStore('logs'),
   replaceLogs: (logs: AuditLog[]) => replaceStore('logs', logs),
 
+  getPayments: () => getAll<LedgerPayment>('payments'),
+  putPayment: (payment: LedgerPayment) => tx('payments', 'readwrite', (s) => s.put(payment)),
+  replacePayments: (payments: LedgerPayment[]) => replaceStore('payments', payments),
+
+  getMeta: async <T>(key: string) => {
+    const row = await tx<{ key: string; value: T } | undefined>('metadata', 'readonly', (s) => s.get(key) as IDBRequest<{ key: string; value: T } | undefined>)
+    return row?.value
+  },
+  putMeta: <T>(key: string, value: T) => tx('metadata', 'readwrite', (s) => s.put({ key, value })),
+
   clearAll: async () => {
-    await Promise.all(['passes', 'scans', 'walkins', 'logs'].map(clearStore))
+    await Promise.all(STORES.map(clearStore))
   },
 }

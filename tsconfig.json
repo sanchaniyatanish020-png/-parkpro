@@ -18,5 +18,5 @@
     "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
-  "include": ["src", "server", "vite.config.ts", "scripts"]
+  "include": ["src", "server", "tests", "vite.config.ts", "scripts"]
 }

@@ -40,12 +40,74 @@ export function addMonths(d: Date | string, months: number): Date {
   return date
 }
 
-export function daysLeft(endDate: string, now: Date = new Date()): number {
-  return Math.max(0, Math.ceil((endOfDay(endDate).getTime() - now.getTime()) / DAY))
+const IST_TIMEZONE = 'Asia/Kolkata'
+
+export function istDateKey(d: Date | string): string {
+  const date =
+    typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim())
+      ? new Date(`${d.trim()}T12:00:00Z`)
+      : new Date(d)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date)
 }
 
-export function passStatus(pass: Pick<Pass, 'endDate'>, now: Date = new Date()): PassStatus {
-  if (endOfDay(pass.endDate).getTime() < now.getTime()) return 'expired'
+function passExpiryDateKey(endDate: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(endDate.trim())) return endDate.trim()
+  if (/^\d{4}-\d{2}-\d{2}T23:59:59/.test(endDate.trim())) return endDate.trim().slice(0, 10)
+  return istDateKey(endDate)
+}
+
+export function daysLeft(endDate: string, now: Date = new Date()): number {
+  const todayKey = istDateKey(now)
+  const endKey = passExpiryDateKey(endDate)
+  if (todayKey > endKey) return 0
+  const [ty, tm, td] = todayKey.split('-').map(Number)
+  const [ey, em, ed] = endKey.split('-').map(Number)
+  const diffDays = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(ty, tm - 1, td)) / DAY)
+  return Math.max(0, diffDays)
+}
+
+export function passPaymentDueInfo(
+  pass: Partial<Pick<Pass, 'amount' | 'paidAmount' | 'paymentStatus' | 'startDate' | 'createdAt'>>,
+  now: Date = new Date(),
+): { dueAmount: number; isPending: boolean; elapsedDays: number; daysRemaining: number; blocked: boolean } {
+  if (typeof pass.amount !== 'number') {
+    return { dueAmount: 0, isPending: false, elapsedDays: 0, daysRemaining: 7, blocked: false }
+  }
+  const paid = pass.paidAmount ?? pass.amount
+  const dueAmount = Math.max(0, Math.round((pass.amount - paid) * 100) / 100)
+  const isPending = dueAmount > 0
+  if (!isPending) {
+    return { dueAmount: 0, isPending: false, elapsedDays: 0, daysRemaining: 7, blocked: false }
+  }
+  const refSource = pass.startDate || pass.createdAt || now
+  const refKey = istDateKey(refSource)
+  const todayKey = istDateKey(now)
+  const [ry, rm, rd] = refKey.split('-').map(Number)
+  const [ty, tm, td] = todayKey.split('-').map(Number)
+  const elapsedDays = Math.max(0, Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(ry, rm - 1, rd)) / DAY))
+  const daysRemaining = Math.max(0, 7 - elapsedDays)
+  return {
+    dueAmount,
+    isPending: true,
+    elapsedDays,
+    daysRemaining,
+    blocked: elapsedDays >= 7,
+  }
+}
+
+export function passStatus(
+  pass: Pick<Pass, 'endDate'> & Partial<Pick<Pass, 'amount' | 'paidAmount' | 'paymentStatus' | 'startDate' | 'createdAt'>>,
+  now: Date = new Date(),
+): PassStatus {
+  const todayKey = istDateKey(now)
+  const endKey = passExpiryDateKey(pass.endDate)
+  if (todayKey > endKey) return 'expired'
+  if (passPaymentDueInfo(pass, now).blocked) return 'expired'
   return daysLeft(pass.endDate, now) <= 3 ? 'expiring' : 'active'
 }
 
@@ -170,8 +232,8 @@ export const PLAN_PRICE: Record<PlanId, number> = {
  * so as soon as the 1st day of the next month starts (00:00), the pass is expired.
  */
 export function monthEndDate(start: string | Date): Date {
-  const d = new Date(start)
-  return new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999)
+  const [y, m] = istDateKey(start).split('-').map(Number)
+  return new Date(Date.UTC(y, m, 0, 18, 29, 59, 999))
 }
 
 /**
@@ -181,9 +243,8 @@ export function monthEndDate(start: string | Date): Date {
  * If the pass starts on day 1, full price is charged.
  */
 export function proratedMonthlyPrice(start: string | Date, monthlyRate: number = MONTHLY_RATE): number {
-  const d = new Date(start)
-  const totalDays = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() // days in month
-  const dayOfMonth = d.getDate()
+  const [y, m, dayOfMonth] = istDateKey(start).split('-').map(Number)
+  const totalDays = new Date(Date.UTC(y, m, 0)).getUTCDate() // days in month
   const remaining = totalDays - dayOfMonth + 1 // include start day
   if (remaining >= totalDays) return monthlyRate
   return Math.round((monthlyRate * remaining) / totalDays)
@@ -199,11 +260,11 @@ export function renewMonthEndAndPrice(
   now: Date = new Date(),
   monthlyRate: number = MONTHLY_RATE,
 ): { end: Date; price: number } {
-  if (endOfDay(currentEndDate).getTime() < now.getTime()) {
+  if (istDateKey(now) > passExpiryDateKey(currentEndDate)) {
     return { end: monthEndDate(now), price: proratedMonthlyPrice(now, monthlyRate) }
   }
-  const curEnd = new Date(currentEndDate)
-  const nextMonthStart = new Date(curEnd.getFullYear(), curEnd.getMonth() + 1, 1)
+  const [y, m] = passExpiryDateKey(currentEndDate).split('-').map(Number)
+  const nextMonthStart = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01`
   return { end: monthEndDate(nextMonthStart), price: monthlyRate }
 }
 

@@ -69,23 +69,6 @@
         ]
       }
     </script>
-    <script>
-      ;(function () {
-        try {
-          var raw = localStorage.getItem('parkpro.settings.v1')
-          var settings = raw ? JSON.parse(raw) : {}
-          var theme = settings.theme === 'system' || settings.theme === 'light' || settings.theme === 'dark'
-            ? settings.theme
-            : 'light'
-          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-          var root = document.documentElement
-          root.classList.toggle('dark', dark)
-          root.style.colorScheme = dark ? 'dark' : 'light'
-          if (settings.lang) root.lang = settings.lang === 'en' ? 'en' : settings.lang === 'hi' ? 'hi' : 'gu'
-          if (settings.fontScale) root.style.setProperty('--font-scale', String(settings.fontScale))
-        } catch (e) {}
-      })()
-    </script>
   </head>
   <body class="h-full">
     <div id="root" class="min-h-dvh"></div>

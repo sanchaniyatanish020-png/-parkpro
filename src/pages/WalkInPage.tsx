@@ -30,7 +30,7 @@ import { UpiPaySheet } from '@/components/UpiPaySheet'
 import { captureVideoFrame, getCameraStream, stopStream, type Facing } from '@/lib/camera'
 import { compressImage, type CompressedImage } from '@/lib/image'
 import { HAPTIC, vibrate } from '@/lib/haptics'
-import { cn, formatDateTime, formatMoney, formatPlate, validPhone } from '@/lib/utils'
+import { cn, formatDateTime, formatMoney, formatPlate, istDateKey, validPhone } from '@/lib/utils'
 
 const TYPES: { id: VehicleType; icon: typeof Car }[] = [
   { id: 'car', icon: Car },
@@ -53,12 +53,30 @@ export default function WalkInPage() {
   const [compressing, setCompressing] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
 
+  const monthlyRateFor = (vt: VehicleType) => {
+    if (vt === 'suv') return settings.rateSuv || settings.monthlyRate
+    if (vt === 'bike') return settings.rateBike || settings.monthlyRate
+    if (vt === 'ev') return settings.rateEv || settings.monthlyRate
+    return settings.rateCar || settings.monthlyRate
+  }
+
+  const [istYear, istMonth] = istDateKey(new Date()).split('-').map(Number)
+  const daysInCurrentMonth = new Date(Date.UTC(istYear, istMonth, 0)).getUTCDate()
+  const oneDayRateFor = (vt: VehicleType) => Math.max(1, Math.round(monthlyRateFor(vt) / daysInCurrentMonth))
+
   const [name, setName] = useState(navState?.name ?? '')
   const [phone, setPhone] = useState(navState?.phone ?? '')
   const [vehicle, setVehicle] = useState(navState?.vehicle ?? '')
   const [vehicleType, setVehicleType] = useState<VehicleType>('car')
-  const [amount, setAmount] = useState(120)
+  const [rateMode, setRateMode] = useState<'auto' | 'custom'>('auto')
+  const [amount, setAmount] = useState(() => oneDayRateFor('car'))
   const [paymentMode, setPaymentMode] = useState<PayMode>('cash')
+
+  useEffect(() => {
+    if (rateMode === 'auto') {
+      setAmount(oneDayRateFor(vehicleType))
+    }
+  }, [rateMode, vehicleType, settings.monthlyRate, settings.rateCar, settings.rateSuv, settings.rateBike, settings.rateEv, daysInCurrentMonth])
 
   const lastNavKeyRef = useRef<string | null>(null)
   useEffect(() => {
@@ -197,7 +215,8 @@ export default function WalkInPage() {
     setPhone('')
     setVehicle('')
     setVehicleType('car')
-    setAmount(120)
+    setRateMode('auto')
+    setAmount(oneDayRateFor('car'))
     setPaymentMode('cash')
     setPhoto(null)
     setErrors({})
@@ -410,17 +429,47 @@ export default function WalkInPage() {
             />
           </div>
 
-          <TextInput
-            label={t('walkin.charge')}
-            type="number"
-            inputMode="numeric"
-            min={0}
-            step={10}
-            value={String(amount)}
-            onChange={(event) => setAmount(Math.max(0, Number(event.target.value) || 0))}
-            icon={IndianRupee}
-            hint={formatMoney(amount, lang)}
-          />
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <p className="label mb-0">{t('walkin.charge')}</p>
+              <span className="text-[11px] font-semibold text-navy-400 dark:text-navy-300">
+                {formatMoney(monthlyRateFor(vehicleType), lang)} ÷ {daysInCurrentMonth}d ={' '}
+                {formatMoney(oneDayRateFor(vehicleType), lang)}/day
+              </span>
+            </div>
+            <Segmented<'auto' | 'custom'>
+              ariaLabel="Walk-in pricing mode"
+              value={rateMode}
+              onChange={(mode) => {
+                setRateMode(mode)
+                if (mode === 'auto') setAmount(oneDayRateFor(vehicleType))
+              }}
+              options={[
+                { id: 'auto', label: `1-Day Rate (${formatMoney(oneDayRateFor(vehicleType), lang)})` },
+                { id: 'custom', label: 'Custom Amount' },
+              ]}
+            />
+            <div className="mt-2.5">
+              <TextInput
+                label=""
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={String(amount)}
+                onChange={(event) => {
+                  setRateMode('custom')
+                  setAmount(Math.max(0, Number(event.target.value) || 0))
+                }}
+                icon={IndianRupee}
+                hint={
+                  rateMode === 'auto'
+                    ? `Auto: ${formatMoney(monthlyRateFor(vehicleType), lang)} monthly ÷ ${daysInCurrentMonth} days`
+                    : `Custom: ${formatMoney(amount, lang)}`
+                }
+              />
+            </div>
+          </div>
 
           <div>
             <p className="label">{t('admin.paymentMode')}</p>

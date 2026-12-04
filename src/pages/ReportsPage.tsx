@@ -83,7 +83,7 @@ function inDateRange(isoOrDate: string, fromDate: string, toDate: string): boole
 }
 
 export default function ReportsPage() {
-  const { passes, walkins, scans, logs, ready, refresh } = useData()
+  const { passes, walkins, scans, payments, ready, refresh } = useData()
   const { t, lang, dark, settings } = useSettings()
   const { toast } = useToast()
 
@@ -134,10 +134,7 @@ export default function ReportsPage() {
     setPaymentKindFilter('all')
   }
 
-  const allPayments = useMemo(
-    () => buildPaymentRecords({ passes, walkins, logs }),
-    [passes, walkins, logs],
-  )
+  const allPayments = useMemo(() => buildPaymentRecords(payments), [payments])
 
   const collectors = useMemo(() => {
     const map = new Map<string, string>()
@@ -232,14 +229,13 @@ export default function ReportsPage() {
       totalAmount += p.amount
     }
     const avg = filteredPasses.length ? Math.round(totalAmount / filteredPasses.length) : 0
-    const renewals = logs.filter(
-      (log) =>
-        log.kind === 'pass' &&
-        log.message.startsWith('Renewed ') &&
-        ((!fromDate && !toDate) || inDateRange(log.at, fromDate, toDate)),
+    const renewals = payments.filter(
+      (payment) =>
+        payment.sourceType === 'renewal' &&
+        (!fromDate || !toDate || inDateRange(payment.occurredAt, fromDate, toDate)),
     ).length
     return { active, expiring, expired, totalAmount, avg, renewals }
-  }, [filteredPasses, logs, fromDate, toDate])
+  }, [filteredPasses, payments, fromDate, toDate])
 
   // Payment report stats
   const paymentSummary = useMemo(() => {

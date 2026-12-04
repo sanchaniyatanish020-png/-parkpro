@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { hasPermission } from '../../src/lib/permissions'
 import { authenticate } from '../auth'
 import { whatsappConfigured } from '../env'
-import { getSite, listLogs, listPasses, listReminders, listScans, listWalkIns } from '../repository'
+import { getSite, listLogs, listPasses, listPayments, listReminders, listScans, listWalkIns } from '../repository'
 
 const router = Router()
 router.use(authenticate)
@@ -21,6 +21,7 @@ router.get('/', (req, res) => {
     walkins: allow(['walkin', 'parked', 'history', 'dashboard', 'revenue', 'reports']) ? listWalkIns() : [],
     logs: allow(['employees', 'dashboard', 'revenue', 'reports']) ? listLogs() : [],
     reminders: allow(['passes', 'managePasses', 'dashboard']) ? listReminders() : [],
+    payments: allow(['dashboard', 'revenue', 'reports']) ? listPayments() : [],
     at: new Date().toISOString(),
   })
 })

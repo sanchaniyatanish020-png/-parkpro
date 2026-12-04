@@ -11,6 +11,7 @@ export type StaffPermissionKey =
   | 'revenue'
   | 'passes'
   | 'managePasses'
+  | 'editDeleteModify'
   | 'reports'
   | 'employees'
   | 'siteSettings'
@@ -36,11 +37,14 @@ export interface Pass {
   startDate: string
   endDate: string
   amount: number
+  paymentStatus?: 'paid' | 'partial' | 'pending'
+  paidAmount?: number
   paymentMode?: PaymentMode
   transactionId?: string
   collectedBy?: string
   collectedByUsername?: string
   slot?: string
+  companyName?: string
   photo?: string
   notes?: string
   createdAt: string
@@ -58,6 +62,7 @@ export interface ScanEvent {
   direction: Direction
   outcome: ScanOutcome
   at: string
+  receivedAt?: string
   source: 'camera' | 'manual'
   synced: boolean
 }
@@ -70,11 +75,14 @@ export interface WalkIn {
   vehicleType: VehicleType
   photo?: string
   amount: number
+  paymentStatus?: 'paid' | 'partial' | 'pending'
+  paidAmount?: number
   paymentMode?: PaymentMode
   transactionId?: string
   collectedBy?: string
   collectedByUsername?: string
   at: string
+  receivedAt?: string
   synced: boolean
 }
 
@@ -158,11 +166,16 @@ export interface NewPassInput {
   startDate: string
   endDate: string
   amount: number
+  pricingMode?: 'prorated' | 'fixed'
+  paymentReceived?: boolean
+  paymentStatus?: 'paid' | 'partial' | 'pending'
+  paidAmount?: number
   paymentMode?: PaymentMode
   transactionId?: string
   collectedBy?: string
   collectedByUsername?: string
   slot?: string
+  companyName?: string
   notes?: string
   photo?: string
 }
@@ -174,6 +187,8 @@ export interface NewWalkInInput {
   vehicleType: VehicleType
   photo?: string
   amount: number
+  paymentStatus?: 'paid' | 'partial' | 'pending'
+  paidAmount?: number
   paymentMode?: PaymentMode
   transactionId?: string
 }
@@ -209,6 +224,30 @@ export interface ReminderRunResult {
   skipped: number
   failed: number
   error?: string
+}
+
+export interface LedgerPayment {
+  id: string
+  passId?: string
+  sourceType: 'pass' | 'renewal' | 'walkin' | 'adjustment'
+  sourceId: string
+  entryType: 'payment' | 'reversal'
+  amount: number
+  paymentMode: PaymentMode
+  transactionId?: string
+  collectedBy?: string
+  collectedByUsername?: string
+  collectedByUserId?: string
+  occurredAt: string
+  capturedAt: string
+  receivedAt: string
+  origin: 'server' | 'offline_sync' | 'legacy_reconstruction'
+  note?: string
+  customerName?: string
+  phone?: string
+  vehicle?: string
+  vehicleType?: VehicleType
+  photo?: string
 }
 
 export interface TodayPaymentItem {

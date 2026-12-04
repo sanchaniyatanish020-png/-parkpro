@@ -44,4 +44,4 @@ ParkPro is a Progressive Web App (PWA) that installs directly on staff and owner
 
 ---
 
-Support contact: <name, phone, email>
+

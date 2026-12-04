@@ -1,3 +1,4 @@
+import type { Workbook } from 'exceljs'
 import type { Pass, TodayPaymentItem, WalkIn, Lang } from '@/types'
 import { formatDateShort, formatPlate } from '@/lib/utils'
 
@@ -15,12 +16,38 @@ export interface ReportExportData {
   lang?: Lang
 }
 
-// xlsx and jsPDF are ~700 kB combined; they load only when a file is actually
-// generated so they never sit on the critical path of the Passes/Reports pages.
-const loadSpreadsheet = () => import('xlsx')
+const loadSpreadsheet = () => import('exceljs')
 const loadPdf = async () => {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   return { jsPDF, autoTable }
+}
+
+function csvCell(value: string | number): string {
+  const raw = String(value ?? '')
+  const safe = /^[\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+}
+
+function addSheet(workbook: Workbook, name: string, headers: string[], rows: (string | number)[][]): void {
+  const sheet = workbook.addWorksheet(name)
+  sheet.addRow(headers)
+  sheet.getRow(1).font = { bold: true }
+  if (rows.length > 0) sheet.addRows(rows)
+  else sheet.addRow(['No data'])
+  sheet.columns.forEach((column) => {
+    column.width = 24
+  })
+}
+
+async function downloadWorkbook(workbook: Workbook, filename: string): Promise<void> {
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 function toTitleCase(value: string): string {
@@ -45,32 +72,32 @@ export function exportCsvReport(data: ReportExportData, filename: string) {
   if (data.reportType === 'payments' && data.payments) {
     headers = ['Customer', 'Phone', 'Vehicle', 'Type', 'Payment Mode', 'Amount (INR)', 'Collected By', 'Date & Time']
     rows = data.payments.map((item) => [
-      `"${item.customerName.replace(/"/g, '""')}"`,
-      `"${item.phone}"`,
-      `"${item.vehicle ? formatPlate(item.vehicle) : '—'}"`,
-      `"${item.kind}"`,
-      `"${item.paymentMode.toUpperCase()}"`,
+      item.customerName,
+      item.phone,
+      item.vehicle ? formatPlate(item.vehicle) : '—',
+      item.kind,
+      item.paymentMode.toUpperCase(),
       item.amount,
-      `"${(item.collectedBy ? (item.collectedByUsername ? `${item.collectedBy} (@${item.collectedByUsername})` : item.collectedBy) : 'Staff / Admin').replace(/"/g, '""')}"`,
-      `"${new Date(item.at).toLocaleString('en-IN')}"`,
+      item.collectedBy ? (item.collectedByUsername ? `${item.collectedBy} (@${item.collectedByUsername})` : item.collectedBy) : 'Staff / Admin',
+      new Date(item.at).toLocaleString('en-IN'),
     ])
   } else {
     headers = ['Name', 'Phone', 'Vehicle', 'Plan', 'Start Date', 'End Date', 'Amount (INR)', 'Payment Mode', 'Collected By', 'Token']
     rows = data.passes.map((pass) => [
-      `"${pass.name.replace(/"/g, '""')}"`,
-      `"${pass.phone}"`,
-      `"${formatPlate(pass.vehicle)}"`,
-      `"${pass.plan}"`,
-      `"${formatDateShort(pass.startDate, 'en')}"`,
-      `"${formatDateShort(pass.endDate, 'en')}"`,
+      pass.name,
+      pass.phone,
+      formatPlate(pass.vehicle),
+      pass.plan,
+      formatDateShort(pass.startDate, 'en'),
+      formatDateShort(pass.endDate, 'en'),
       pass.amount,
-      `"${(pass.paymentMode ?? 'cash').toUpperCase()}"`,
-      `"${(pass.collectedBy ?? 'Admin').replace(/"/g, '""')}"`,
-      `"${pass.token}"`,
+      (pass.paymentMode ?? 'cash').toUpperCase(),
+      pass.collectedBy ?? 'Admin',
+      pass.token,
     ])
   }
 
-  const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n')
+  const csvContent = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
   const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -81,79 +108,92 @@ export function exportCsvReport(data: ReportExportData, filename: string) {
 }
 
 export async function exportExcelReport(data: ReportExportData, filename: string) {
-  const XLSX = await loadSpreadsheet()
-  const wb = XLSX.utils.book_new()
+  const ExcelJS = await loadSpreadsheet()
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = 'ParkPro'
+  workbook.created = new Date()
 
   if (data.reportType === 'payments' && data.payments) {
-    const payRows = data.payments.map((item) => ({
-      Customer: item.customerName,
-      Phone: item.phone,
-      Vehicle: item.vehicle ? formatPlate(item.vehicle) : '—',
-      Type: item.kind.toUpperCase(),
-      'Payment Mode': item.paymentMode.toUpperCase(),
-      'Amount (₹)': item.amount,
-      'Collected By': item.collectedBy
-        ? item.collectedByUsername
-          ? `${item.collectedBy} (@${item.collectedByUsername})`
-          : item.collectedBy
-        : 'Staff / Admin',
-      'Date & Time': new Date(item.at).toLocaleString('en-IN'),
-    }))
-    const paySheet = XLSX.utils.json_to_sheet(payRows.length > 0 ? payRows : [{ 'No Data': 'No payments in selected filter' }])
-    XLSX.utils.book_append_sheet(wb, paySheet, 'Payments')
+    addSheet(
+      workbook,
+      'Payments',
+      ['Customer', 'Phone', 'Vehicle', 'Type', 'Payment Mode', 'Amount (₹)', 'Collected By', 'Date & Time'],
+      data.payments.map((item) => [
+        item.customerName,
+        item.phone,
+        item.vehicle ? formatPlate(item.vehicle) : '—',
+        item.kind.toUpperCase(),
+        item.paymentMode.toUpperCase(),
+        item.amount,
+        item.collectedBy
+          ? item.collectedByUsername
+            ? `${item.collectedBy} (@${item.collectedByUsername})`
+            : item.collectedBy
+          : 'Staff / Admin',
+        new Date(item.at).toLocaleString('en-IN'),
+      ]),
+    )
   }
 
   // Sheet: Passes
-  const passRows = data.passes.map((pass) => ({
-    'Pass ID': pass.id,
-    Token: pass.token,
-    Name: toTitleCase(pass.name),
-    Phone: pass.phone,
-    Vehicle: formatPlate(pass.vehicle),
-    'Vehicle Type': pass.vehicleType.toLowerCase() === 'ev' ? 'EV' : toTitleCase(pass.vehicleType),
-    Plan: toTitleCase(pass.plan),
-    'Start Date': formatDateShort(pass.startDate, 'en'),
-    'End Date': formatDateShort(pass.endDate, 'en'),
-    'Payment Mode': formatPayMode(pass.paymentMode),
-    'Collected By': toTitleCase(pass.collectedBy ?? 'Admin'),
-    'Amount (₹)': pass.amount,
-  }))
-  const passSheet = XLSX.utils.json_to_sheet(passRows.length > 0 ? passRows : [{ 'No Data': 'No passes in selected period' }])
-  XLSX.utils.book_append_sheet(wb, passSheet, 'Passes')
+  addSheet(
+    workbook,
+    'Passes',
+    ['Pass ID', 'Token', 'Name', 'Phone', 'Vehicle', 'Vehicle Type', 'Plan', 'Start Date', 'End Date', 'Payment Mode', 'Collected By', 'Amount (₹)'],
+    data.passes.map((pass) => [
+      pass.id,
+      pass.token,
+      toTitleCase(pass.name),
+      pass.phone,
+      formatPlate(pass.vehicle),
+      pass.vehicleType.toLowerCase() === 'ev' ? 'EV' : toTitleCase(pass.vehicleType),
+      toTitleCase(pass.plan),
+      formatDateShort(pass.startDate, 'en'),
+      formatDateShort(pass.endDate, 'en'),
+      formatPayMode(pass.paymentMode),
+      toTitleCase(pass.collectedBy ?? 'Admin'),
+      pass.amount,
+    ]),
+  )
 
   // Sheet: Walk-ins
-  const walkinRows = data.walkins.map((w) => ({
-    'Entry ID': w.id,
-    Name: toTitleCase(w.name),
-    Phone: w.phone,
-    Vehicle: w.vehicle ? formatPlate(w.vehicle) : '—',
-    'Vehicle Type': w.vehicleType.toLowerCase() === 'ev' ? 'EV' : toTitleCase(w.vehicleType),
-    'Payment Mode': formatPayMode(w.paymentMode),
-    'Collected By': toTitleCase(w.collectedBy ?? 'Staff'),
-    'Amount (₹)': w.amount,
-    'Date & Time': new Date(w.at).toLocaleString('en-IN'),
-  }))
-  const walkinSheet = XLSX.utils.json_to_sheet(walkinRows.length > 0 ? walkinRows : [{ 'No Data': 'No walk-in entries in selected period' }])
-  XLSX.utils.book_append_sheet(wb, walkinSheet, 'Walk-ins')
+  addSheet(
+    workbook,
+    'Walk-ins',
+    ['Entry ID', 'Name', 'Phone', 'Vehicle', 'Vehicle Type', 'Payment Mode', 'Collected By', 'Amount (₹)', 'Date & Time'],
+    data.walkins.map((w) => [
+      w.id,
+      toTitleCase(w.name),
+      w.phone,
+      w.vehicle ? formatPlate(w.vehicle) : '—',
+      w.vehicleType.toLowerCase() === 'ev' ? 'EV' : toTitleCase(w.vehicleType),
+      formatPayMode(w.paymentMode),
+      toTitleCase(w.collectedBy ?? 'Staff'),
+      w.amount,
+      new Date(w.at).toLocaleString('en-IN'),
+    ]),
+  )
 
   // Sheet: Summary
-  const summaryRows = [
-    { Parameter: 'Site Name', Value: data.siteName },
-    { Parameter: 'Report Type', Value: data.reportType === 'payments' ? 'Payment Reports' : 'Pass Reports' },
-    { Parameter: 'Report Period', Value: data.rangeLabel },
-    { Parameter: 'Export Date', Value: new Date().toLocaleString('en-IN') },
-    { Parameter: 'Total Passes Sold', Value: data.passes.length },
-    { Parameter: 'Total Walk-in Entries', Value: data.walkins.length },
-    { Parameter: 'Total Recorded Entries', Value: data.totalEntries },
-    { Parameter: 'Cash Collected (₹)', Value: data.cashTotal ?? 0 },
-    { Parameter: 'Online (UPI/Card) Collected (₹)', Value: data.onlineTotal ?? 0 },
-    { Parameter: 'Total Revenue (₹)', Value: data.totalRevenue },
-  ]
-  const summarySheet = XLSX.utils.json_to_sheet(summaryRows)
-  XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary')
+  addSheet(
+    workbook,
+    'Summary',
+    ['Parameter', 'Value'],
+    [
+      ['Site Name', data.siteName],
+      ['Report Type', data.reportType === 'payments' ? 'Payment Reports' : 'Pass Reports'],
+      ['Report Period', data.rangeLabel],
+      ['Export Date', new Date().toLocaleString('en-IN')],
+      ['Total Passes Sold', data.passes.length],
+      ['Total Walk-in Entries', data.walkins.length],
+      ['Total Recorded Entries', data.totalEntries],
+      ['Cash Collected (₹)', data.cashTotal ?? 0],
+      ['Online (UPI/Card) Collected (₹)', data.onlineTotal ?? 0],
+      ['Total Revenue (₹)', data.totalRevenue],
+    ],
+  )
 
-  const targetName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`
-  XLSX.writeFile(wb, targetName)
+  await downloadWorkbook(workbook, filename)
 }
 
 export async function exportPdfReport(data: ReportExportData, filename: string) {
@@ -320,23 +360,29 @@ export async function exportPassesList(
   filename = 'parkpro-passes'
 ) {
   if (format === 'excel') {
-    const XLSX = await loadSpreadsheet()
-    const wb = XLSX.utils.book_new()
-    const rows = passes.map((p) => ({
-      Token: p.token,
-      Name: p.name,
-      Phone: p.phone,
-      Vehicle: formatPlate(p.vehicle),
-      'Vehicle Type': p.vehicleType.toUpperCase(),
-      Plan: p.plan.toUpperCase(),
-      'Start Date': formatDateShort(p.startDate, 'en'),
-      'End Date': formatDateShort(p.endDate, 'en'),
-      'Amount (₹)': p.amount,
-      Created: new Date(p.createdAt).toLocaleDateString('en-IN'),
-    }))
-    const sheet = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{ 'No Passes': 'No passes found' }])
-    XLSX.utils.book_append_sheet(wb, sheet, 'Passes')
-    XLSX.writeFile(wb, `${filename}.xlsx`)
+    const ExcelJS = await loadSpreadsheet()
+    const workbook = new ExcelJS.Workbook()
+    workbook.creator = 'ParkPro'
+    workbook.created = new Date()
+    addSheet(
+      workbook,
+      'Passes',
+      ['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Vehicle Type', 'Plan', 'Start Date', 'End Date', 'Amount (₹)', 'Created'],
+      passes.map((p) => [
+        p.token,
+        p.name,
+        p.companyName || '-',
+        p.phone,
+        formatPlate(p.vehicle),
+        p.vehicleType.toUpperCase(),
+        p.plan.toUpperCase(),
+        formatDateShort(p.startDate, 'en'),
+        formatDateShort(p.endDate, 'en'),
+        p.amount,
+        new Date(p.createdAt).toLocaleDateString('en-IN'),
+      ]),
+    )
+    await downloadWorkbook(workbook, filename)
   } else if (format === 'pdf') {
     const { jsPDF, autoTable } = await loadPdf()
     const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
@@ -356,6 +402,7 @@ export async function exportPassesList(
     const tableData = passes.map((p) => [
       p.token,
       p.name,
+      p.companyName || '-',
       p.phone,
       formatPlate(p.vehicle),
       p.plan.toUpperCase(),
@@ -366,8 +413,8 @@ export async function exportPassesList(
     autoTable(doc, {
       startY: 85,
       margin: { left: 40, right: 40 },
-      head: [['Token', 'Name', 'Phone', 'Vehicle', 'Plan', 'Validity', 'Amount']],
-      body: tableData.length > 0 ? tableData : [['No passes available', '', '', '', '', '', '']],
+      head: [['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Plan', 'Validity', 'Amount']],
+      body: tableData.length > 0 ? tableData : [['No passes available', '', '', '', '', '', '', '']],
       theme: 'grid',
       headStyles: {
         fillColor: [11, 31, 58],
@@ -377,7 +424,7 @@ export async function exportPassesList(
       },
       bodyStyles: { fontSize: 8, textColor: [30, 41, 59], cellPadding: 4.5 },
       alternateRowStyles: { fillColor: [248, 250, 252] },
-      columnStyles: { 6: { halign: 'right' } },
+      columnStyles: { 7: { halign: 'right' } },
     })
 
     const pageCount = (doc.internal as unknown as { getNumberOfPages: () => number }).getNumberOfPages()
@@ -389,18 +436,139 @@ export async function exportPassesList(
     }
     doc.save(`${filename}.pdf`)
   } else {
-    const headers = ['Token', 'Name', 'Phone', 'Vehicle', 'Plan', 'Start Date', 'End Date', 'Amount (INR)']
+    const headers = ['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Plan', 'Start Date', 'End Date', 'Amount (INR)']
     const rows = passes.map((p) => [
-      `"${p.token}"`,
-      `"${p.name.replace(/"/g, '""')}"`,
-      `"${p.phone}"`,
-      `"${formatPlate(p.vehicle)}"`,
-      `"${p.plan}"`,
-      `"${formatDateShort(p.startDate, 'en')}"`,
-      `"${formatDateShort(p.endDate, 'en')}"`,
+      p.token,
+      p.name,
+      p.companyName || '-',
+      p.phone,
+      formatPlate(p.vehicle),
+      p.plan,
+      formatDateShort(p.startDate, 'en'),
+      formatDateShort(p.endDate, 'en'),
       p.amount,
     ])
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n')
+    const csvContent = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+}
+
+export async function exportPendingPayments(
+  passes: Pass[],
+  siteName: string,
+  format: 'excel' | 'pdf' | 'csv',
+  filename = 'parkpro-pending-dues',
+) {
+  const getPaid = (p: Pass) => p.paidAmount ?? p.amount
+  const getDue = (p: Pass) => Math.max(0, p.amount - getPaid(p))
+  const totalDue = passes.reduce((sum, p) => sum + getDue(p), 0)
+
+  if (format === 'excel') {
+    const ExcelJS = await loadSpreadsheet()
+    const workbook = new ExcelJS.Workbook()
+    workbook.creator = 'ParkPro'
+    workbook.created = new Date()
+    const rows: (string | number)[][] = passes.map((p) => [
+      p.token,
+      p.name,
+      p.companyName || '-',
+      p.phone,
+      formatPlate(p.vehicle),
+      p.vehicleType.toUpperCase(),
+      p.plan.toUpperCase(),
+      formatDateShort(p.startDate, 'en'),
+      formatDateShort(p.endDate, 'en'),
+      p.amount,
+      getPaid(p),
+      getDue(p),
+      (p.paymentStatus ?? 'pending').toUpperCase(),
+    ])
+    rows.push(['', 'TOTAL PENDING', '', '', '', '', '', '', '', '', '', totalDue, ''])
+    addSheet(
+      workbook,
+      'Pending Dues',
+      ['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Vehicle Type', 'Plan', 'Start Date', 'End Date', 'Total (₹)', 'Paid (₹)', 'Due (₹)', 'Status'],
+      rows,
+    )
+    await downloadWorkbook(workbook, filename)
+  } else if (format === 'pdf') {
+    const { jsPDF, autoTable } = await loadPdf()
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
+    doc.setFillColor(11, 31, 58)
+    doc.rect(0, 0, doc.internal.pageSize.getWidth(), 65, 'F')
+    doc.setFillColor(245, 158, 11)
+    doc.rect(0, 65, doc.internal.pageSize.getWidth(), 3, 'F')
+    doc.setTextColor(255, 255, 255)
+    doc.setFontSize(18)
+    doc.setFont('helvetica', 'bold')
+    doc.text('ParkPro — Pending Dues Report', 40, 34)
+    doc.setFontSize(10)
+    doc.setFont('helvetica', 'normal')
+    doc.setTextColor(217, 228, 242)
+    doc.text(`${siteName} · ${passes.length} pending passes · Total Due: Rs. ${totalDue.toLocaleString('en-IN')}`, 40, 50)
+
+    const tableData = passes.map((p) => [
+      p.token,
+      p.name,
+      p.companyName || '-',
+      p.phone,
+      formatPlate(p.vehicle),
+      p.plan.toUpperCase(),
+      `${formatDateShort(p.startDate, 'en')} - ${formatDateShort(p.endDate, 'en')}`,
+      `Rs. ${p.amount.toLocaleString('en-IN')}`,
+      `Rs. ${getPaid(p).toLocaleString('en-IN')}`,
+      `Rs. ${getDue(p).toLocaleString('en-IN')}`,
+      (p.paymentStatus ?? 'pending').toUpperCase(),
+    ])
+
+    autoTable(doc, {
+      startY: 85,
+      margin: { left: 40, right: 40 },
+      head: [['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Plan', 'Validity', 'Total', 'Paid', 'Due', 'Status']],
+      body: tableData.length > 0 ? tableData : [['No pending dues', '', '', '', '', '', '', '', '', '', '']],
+      theme: 'grid',
+      headStyles: {
+        fillColor: [11, 31, 58],
+        textColor: [255, 255, 255],
+        fontSize: 8.5,
+        fontStyle: 'bold',
+      },
+      bodyStyles: { fontSize: 8, textColor: [30, 41, 59], cellPadding: 4.5 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: { 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right', fontStyle: 'bold' } },
+    })
+
+    const pageCount = (doc.internal as unknown as { getNumberOfPages: () => number }).getNumberOfPages()
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i)
+      doc.setFontSize(8)
+      doc.setTextColor(148, 163, 184)
+      doc.text(`Page ${i} of ${pageCount} · ${siteName}`, 40, doc.internal.pageSize.getHeight() - 20)
+    }
+    doc.save(`${filename}.pdf`)
+  } else {
+    const headers = ['Token', 'Name', 'Company', 'Phone', 'Vehicle', 'Plan', 'Start Date', 'End Date', 'Total (INR)', 'Paid (INR)', 'Due (INR)', 'Status']
+    const rows = passes.map((p) => [
+      p.token,
+      p.name,
+      p.companyName || '-',
+      p.phone,
+      formatPlate(p.vehicle),
+      p.plan,
+      formatDateShort(p.startDate, 'en'),
+      formatDateShort(p.endDate, 'en'),
+      p.amount,
+      getPaid(p),
+      getDue(p),
+      p.paymentStatus ?? 'pending',
+    ])
+    const csvContent = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
     const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')

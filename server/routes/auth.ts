@@ -1,6 +1,16 @@
 import { Router, type Request } from 'express'
-import { authenticate, hashPassword, issueToken, publicUser, requirePermission, verifyPassword } from '../auth'
+import {
+  authenticate,
+  hashPassword,
+  issueToken,
+  publicUser,
+  requireOwner,
+  revokeSession,
+  revokeUserSessions,
+  verifyPassword,
+} from '../auth'
 import { env } from '../env'
+import { appendLog } from '../log'
 import {
   findUserByUsername,
   clearLoginFailures,
@@ -110,10 +120,14 @@ router.post('/login', (req, res) => {
   attempts.delete(key)
   recordLoginSuccess(accountKey, user.username, user.id, key)
   recordEmployeeLogin(user.id)
+  appendLog('auth', `${user.role === 'owner' ? 'Admin' : 'Staff'} (${user.username}) signed in`, 'success', {
+    userId: user.id,
+    username: user.username,
+  })
   res.json({ token: issueToken(user), user: publicUser(user) })
 })
 
-router.get('/security', authenticate, requirePermission('employees', 'siteSettings'), (_req, res) => {
+router.get('/security', authenticate, requireOwner, (_req, res) => {
   res.json(getLoginSecuritySummary())
 })
 
@@ -125,11 +139,14 @@ router.post('/demo', (req, res) => {
   if (!user) fail(404, 'Demo account not found')
   if (!user.active) fail(403, 'This account is currently disabled')
   recordEmployeeLogin(user.id)
+  appendLog('auth', `Demo ${role} signed in`, 'info', { userId: user.id, username: user.username })
   res.json({ token: issueToken(user), user: publicUser(user) })
 })
 
 router.post('/logout', authenticate, (req, res) => {
+  revokeSession(req.user!.sessionId)
   recordEmployeeLogout(req.user!.id)
+  appendLog('auth', `Staff (${req.user!.username}) signed out`, 'info', { userId: req.user!.id })
   res.json({ ok: true })
 })
 
@@ -170,8 +187,11 @@ router.post('/password', authenticate, (req, res) => {
   }
   attempts.delete(key)
   clearLoginFailures(accountKey)
-  updateUserPassword(user.id, hashPassword(next))
-  res.json({ ok: true })
+  const updated = updateUserPassword(user.id, hashPassword(next))
+  if (!updated) fail(401, 'Account not found')
+  revokeUserSessions(user.id)
+  appendLog('auth', `Password changed for ${user.username}`, 'warn', { userId: user.id })
+  res.json({ ok: true, token: issueToken(updated) })
 })
 
 export default router

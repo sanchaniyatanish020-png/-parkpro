@@ -9,6 +9,7 @@ import {
   countUsers,
   getSite,
   insertLog,
+  insertPayment,
   insertUser,
   listPasses,
   updateSite,
@@ -96,6 +97,7 @@ function seedUsers(): void {
       permissions: resolvePermissions(user.role),
       hourlyRate: user.role === 'staff' ? (env.isProd ? 0 : 150) : 0,
       monthlySalary: user.role === 'staff' ? (env.isProd ? 0 : 15000) : 0,
+      tokenVersion: 0,
       createdAt: now,
     })
   }
@@ -262,6 +264,41 @@ function seedDemoData(): void {
   scans.forEach(upsertScan)
   walkins.forEach(upsertWalkIn)
   logs.forEach(insertLog)
+  passes.forEach((pass) => {
+    insertPayment({
+      id: uid('pay_'),
+      passId: pass.id,
+      sourceType: 'pass',
+      sourceId: pass.id,
+      entryType: 'payment',
+      amountMinor: Math.round(pass.amount * 100),
+      paymentMode: pass.paymentMode ?? 'cash',
+      collectedBy: pass.collectedBy,
+      collectedByUsername: pass.collectedByUsername,
+      occurredAt: pass.createdAt,
+      capturedAt: pass.createdAt,
+      receivedAt: pass.createdAt,
+      origin: 'legacy_reconstruction',
+      note: 'Demo seed payment',
+    })
+  })
+  walkins.forEach((entry) => {
+    insertPayment({
+      id: uid('pay_'),
+      sourceType: 'walkin',
+      sourceId: entry.id,
+      entryType: 'payment',
+      amountMinor: Math.round(entry.amount * 100),
+      paymentMode: entry.paymentMode ?? 'cash',
+      collectedBy: entry.collectedBy,
+      collectedByUsername: entry.collectedByUsername,
+      occurredAt: entry.at,
+      capturedAt: entry.at,
+      receivedAt: entry.at,
+      origin: 'legacy_reconstruction',
+      note: 'Demo seed payment',
+    })
+  })
 
   updateSite({ name: 'Poriya Group', capacity: 120 })
   console.info(`Seeded demo data: ${passes.length} passes, ${scans.length} scans, ${walkins.length} walk-ins`)

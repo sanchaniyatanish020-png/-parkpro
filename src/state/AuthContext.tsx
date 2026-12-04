@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Role, Session, StaffPermissionKey, StaffPermissions } from '@/types'
 import { AUTH_KEY, SESSION_KEY } from '@/lib/settings'
+import { configureCacheIdentity, db } from '@/lib/db'
 import { hasPermission, resolvePermissions } from '@/lib/permissions'
 import { useSettings } from '@/state/SettingsContext'
-import { uid } from '@/lib/utils'
 import { api, ApiError, clearToken, hasToken, setToken, type ApiUser, type AuthResponse } from '@/lib/api'
 
 interface StoredAuth {
+  userId: string
   role: Role
   username: string
   name?: string
@@ -24,13 +25,14 @@ interface AuthContextValue {
   locked: boolean
   role: Role
   username: string
+  userId: string
   name: string
   permissions: StaffPermissions
   can: (perm: StaffPermissionKey) => boolean
   method: Session['method'] | null
   signIn: (username: string, password: string, remember: boolean) => Promise<void>
   signInDemo: (role: Role, remember: boolean) => Promise<void>
-  signOut: () => void
+  signOut: () => Promise<boolean>
   lock: () => void
   unlock: (password: string) => Promise<void>
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>
@@ -38,6 +40,7 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+const PENDING_SYNC_KEY = 'parkpro.pendingSync'
 
 function readStored(): StoredAuth | null {
   try {
@@ -112,6 +115,7 @@ async function verifyUnlockPassword(password: string, salt: string, expected: st
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t, settings, update } = useSettings()
   const initial = useRef<StoredAuth | null>(readStored()).current
+  configureCacheIdentity(initial && hasToken() ? initial.userId ?? initial.username : null)
 
   const [session, setSession] = useState<StoredAuth | null>(() => (initial && hasToken() ? initial : null))
   const [locked, setLocked] = useState(() => {
@@ -124,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const role = session?.role ?? settings.role
   const username = session?.username ?? ''
+  const userId = session?.userId ?? ''
   const name = session?.name ?? ''
   const permissions = useMemo(
     () => resolvePermissions(role, session?.permissions),
@@ -134,32 +139,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [role, permissions],
   )
 
-  const signOut = useCallback(() => {
-    if (hasToken()) {
-      void api.logout().catch(() => undefined)
-      void api
-        .createLog({
-          id: uid('log_'),
-          kind: 'auth',
-          message: 'Signed out',
-          at: new Date().toISOString(),
-          level: 'info',
-        })
-        .catch(() => undefined)
+  const signOut = useCallback(async () => {
+    let pending = 0
+    try {
+      pending = Number(localStorage.getItem(PENDING_SYNC_KEY) ?? 0)
+    } catch {
+      pending = 0
     }
+    if (pending > 0 && !window.confirm('Unsynced offline records will be permanently deleted. Sign out anyway?')) {
+      return false
+    }
+    if (hasToken()) void api.logout().catch(() => undefined)
     clearToken()
     clearStored()
     setSession(null)
     setLocked(false)
+    await db.clearAll().catch(() => undefined)
+    configureCacheIdentity(null)
+    try {
+      localStorage.removeItem(PENDING_SYNC_KEY)
+    } catch {
+      /* storage can be unavailable */
+    }
+    return true
   }, [])
 
   const completeSignIn = useCallback(
     async (result: AuthResponse, method: Session['method'], keepSignedIn: boolean, password?: string) => {
       setToken(result.token, keepSignedIn)
+      configureCacheIdentity(result.user.id)
       const at = Date.now()
       lastActive.current = at
       const verifier = password ? await createUnlockVerifier(password) : {}
       const record: StoredAuth = {
+        userId: result.user.id,
         role: result.user.role,
         username: result.user.username,
         name: result.user.name,
@@ -179,15 +192,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         update({ role: result.user.role, rememberDevice: keepSignedIn })
       }
-      void api
-        .createLog({
-          id: uid('log_'),
-          kind: 'auth',
-          message: `${result.user.role === 'owner' ? 'Admin' : 'Gate staff'} (${result.user.username}) signed in via ${method}`,
-          at: new Date().toISOString(),
-          level: 'success',
-        })
-        .catch(() => undefined)
     },
     [update],
   )
@@ -214,6 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!authed) return
     let active = true
     const applyUser = (user: ApiUser) => {
+      configureCacheIdentity(user.id)
       const nextPerms = resolvePermissions(user.role, user.permissions)
       setSession((prev) => {
         if (!prev) return prev
@@ -257,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearStored()
       setSession(null)
       setLocked(false)
+      configureCacheIdentity(null)
     }
     window.addEventListener('parkpro:unauthorized', onUnauthorized)
     return () => window.removeEventListener('parkpro:unauthorized', onUnauthorized)
@@ -279,15 +285,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lock = useCallback(() => {
     if (!session) return
     setLocked(true)
-    void api
-      .createLog({
-        id: uid('log_'),
-        kind: 'auth',
-        message: 'Screen locked after inactivity',
-        at: new Date().toISOString(),
-        level: 'warn',
-      })
-      .catch(() => undefined)
   }, [session])
 
   const unlock = useCallback(
@@ -311,7 +308,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
-      await api.changePassword(currentPassword, newPassword)
+      const result = await api.changePassword(currentPassword, newPassword)
+      setToken(result.token, localStorage.getItem(AUTH_KEY) !== null)
       const verifier = await createUnlockVerifier(newPassword)
       setSession((prev) => {
         if (!prev) return prev
@@ -354,6 +352,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       locked: Boolean(session) && locked,
       role,
       username,
+      userId,
       name,
       permissions,
       can,
@@ -366,7 +365,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       changePassword,
       touch,
     }),
-    [session, locked, role, username, name, permissions, can, signIn, signInDemo, signOut, lock, unlock, changePassword, touch],
+    [session, locked, role, username, userId, name, permissions, can, signIn, signInDemo, signOut, lock, unlock, changePassword, touch],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -4,7 +4,9 @@ import {
   Check,
   Clock,
   Eye,
+  EyeOff,
   IndianRupee,
+  KeyRound,
   LogIn,
   LogOut,
   Plus,
@@ -80,6 +82,13 @@ export default function EmployeesPage() {
   const detailIdRef = useRef<string | null>(null)
   const [salaryDraft, setSalaryDraft] = useState('')
   const [savingSalary, setSavingSalary] = useState(false)
+
+  const [pwFormOpen, setPwFormOpen] = useState(false)
+  const [resetPw, setResetPw] = useState('')
+  const [resetPwConfirm, setResetPwConfirm] = useState('')
+  const [showResetPw, setShowResetPw] = useState(false)
+  const [pwError, setPwError] = useState('')
+  const [savingPw, setSavingPw] = useState(false)
 
   const [rightsMember, setRightsMember] = useState<StaffMember | null>(null)
   const [rightsDraft, setRightsDraft] = useState<StaffPermissions>(() => ({ ...DEFAULT_STAFF_PERMISSIONS }))
@@ -157,6 +166,11 @@ export default function EmployeesPage() {
     setDetails(null)
     setDetailError(null)
     setDetailLoading(true)
+    setPwFormOpen(false)
+    setResetPw('')
+    setResetPwConfirm('')
+    setShowResetPw(false)
+    setPwError('')
   }
 
   const closeEmployeeDetails = () => {
@@ -166,6 +180,11 @@ export default function EmployeesPage() {
     setDetails(null)
     setDetailError(null)
     setDetailLoading(false)
+    setPwFormOpen(false)
+    setResetPw('')
+    setResetPwConfirm('')
+    setShowResetPw(false)
+    setPwError('')
   }
 
   const filteredStaff = useMemo(() => {
@@ -271,6 +290,35 @@ export default function EmployeesPage() {
       })
     } finally {
       setSavingSalary(false)
+    }
+  }
+
+  async function handleResetStaffPassword(e: FormEvent) {
+    e.preventDefault()
+    if (!details) return
+    if (resetPw.trim().length < 8) {
+      setPwError('Password must be at least 8 characters')
+      return
+    }
+    if (resetPw !== resetPwConfirm) {
+      setPwError('Passwords do not match')
+      return
+    }
+    setPwError('')
+    setSavingPw(true)
+    try {
+      await api.setStaffPassword(details.employee.id, resetPw)
+      toast({ message: 'Employee password updated', tone: 'success' })
+      setPwFormOpen(false)
+      setResetPw('')
+      setResetPwConfirm('')
+      setShowResetPw(false)
+    } catch (error) {
+      const msg = error instanceof ApiError ? error.message : 'Could not update password'
+      setPwError(msg)
+      toast({ message: msg, tone: 'error' })
+    } finally {
+      setSavingPw(false)
     }
   }
 
@@ -783,6 +831,127 @@ export default function EmployeesPage() {
                 </Button>
               </form>
             </div>
+
+            {role === 'owner' && (
+              <div className="rounded-2xl border border-navy-100 bg-white p-4 dark:border-white/10 dark:bg-white/[0.03]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-6">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:text-navy-300">
+                        {t('settings.staffUsername')}
+                      </p>
+                      <p className="mt-0.5 font-mono text-sm font-bold text-navy-900 dark:text-white">
+                        {details.employee.username}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-navy-500 dark:text-navy-300">
+                        {t('settings.staffPassword')}
+                      </p>
+                      <p className="mt-0.5 text-xs text-navy-500 dark:text-navy-300">
+                        •••••••• <span className="ml-1 text-[11px] opacity-80">(encrypted — reset to change)</span>
+                      </p>
+                    </div>
+                  </div>
+                  {!pwFormOpen && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setPwFormOpen(true)
+                        setPwError('')
+                        setResetPw('')
+                        setResetPwConfirm('')
+                      }}
+                      className="min-h-[40px] gap-1.5 px-3 text-xs"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      Change Password
+                    </Button>
+                  )}
+                </div>
+
+                {pwFormOpen && (
+                  <form
+                    onSubmit={handleResetStaffPassword}
+                    className="mt-4 space-y-3 border-t border-navy-100 pt-4 dark:border-white/10"
+                  >
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-semibold text-navy-600 dark:text-navy-200">
+                          New Password (min 8 chars)
+                        </span>
+                        <div className="relative">
+                          <input
+                            type={showResetPw ? 'text' : 'password'}
+                            value={resetPw}
+                            onChange={(e) => {
+                              setResetPw(e.target.value)
+                              if (pwError) setPwError('')
+                            }}
+                            placeholder="Enter new password"
+                            autoComplete="new-password"
+                            className="h-11 w-full rounded-xl border border-navy-200 bg-white pl-3 pr-10 text-sm font-medium text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowResetPw((v) => !v)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-navy-400 hover:text-navy-700 dark:hover:text-white"
+                            aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                          >
+                            {showResetPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-semibold text-navy-600 dark:text-navy-200">
+                          Confirm Password
+                        </span>
+                        <input
+                          type={showResetPw ? 'text' : 'password'}
+                          value={resetPwConfirm}
+                          onChange={(e) => {
+                            setResetPwConfirm(e.target.value)
+                            if (pwError) setPwError('')
+                          }}
+                          placeholder="Confirm new password"
+                          autoComplete="new-password"
+                          className="h-11 w-full rounded-xl border border-navy-200 bg-white px-3 text-sm font-medium text-navy-900 outline-none focus:border-[#1868FE] dark:border-white/15 dark:bg-navy-900 dark:text-white"
+                        />
+                      </label>
+                    </div>
+                    {pwError && (
+                      <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400">
+                        {pwError}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          setPwFormOpen(false)
+                          setPwError('')
+                          setResetPw('')
+                          setResetPwConfirm('')
+                        }}
+                        className="min-h-[40px] px-3 text-xs"
+                      >
+                        {t('action.cancel')}
+                      </Button>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        disabled={savingPw}
+                        className="min-h-[40px] px-4 text-xs"
+                      >
+                        {savingPw ? t('common.loading') : 'Save Password'}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <MetricCard

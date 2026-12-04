@@ -51,6 +51,7 @@ import { exportPassesList } from '@/lib/export'
 import { createTranslator } from '@/lib/i18n'
 import { callNumber, openWhatsApp } from '@/lib/share'
 import {
+  cn,
   daysLeft,
   formatDate,
   formatMoney,
@@ -119,15 +120,23 @@ export default function PassesPage() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [vehicle, setVehicle] = useState('')
-  const [vehicleType, setVehicleType] = useState<VehicleType>('car')
+  const [vehicleType, setVehicleType] = useState<VehicleType>('bike')
   const [plan, setPlan] = useState<PlanId>('monthly')
   const [startDate, setStartDate] = useState(today)
   const [endDate, setEndDate] = useState(isoDate(new Date(planEndDate('monthly', today))))
-  const [amount, setAmount] = useState(proratedMonthlyPrice(today, settings.monthlyRate))
+  const [amount, setAmount] = useState(proratedMonthlyPrice(today, settings.rateBike || settings.monthlyRate))
+  const [pricingMode, setPricingMode] = useState<'prorated' | 'fixed'>('prorated')
+  const [companyName, setCompanyName] = useState('')
+  const [paidNow, setPaidNow] = useState(proratedMonthlyPrice(today, settings.rateBike || settings.monthlyRate))
+  const [paymentReceived, setPaymentReceived] = useState(true)
   const [paymentMode, setPaymentMode] = useState<PayMode>('cash')
   const [notes, setNotes] = useState('')
   const [errors, setErrors] = useState<{ name?: string; phone?: string; vehicle?: string; dates?: string }>({})
   const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    setPaidNow(amount)
+  }, [amount])
 
   useEffect(() => {
     if (params.get('new') === '1') {
@@ -155,6 +164,7 @@ export default function PassesPage() {
         (pass) =>
           !q ||
           pass.name.toLowerCase().includes(q) ||
+          (pass.companyName?.toLowerCase().includes(q) ?? false) ||
           (plate && pass.vehicle.includes(plate)) ||
           (digits.length >= 3 && pass.phone.includes(digits)) ||
           pass.token.toLowerCase().includes(q),
@@ -198,11 +208,16 @@ export default function PassesPage() {
     setName('')
     setPhone('')
     setVehicle('')
-    setVehicleType('car')
+    setVehicleType('bike')
     setPlan('monthly')
     setStartDate(start)
     setEndDate(isoDate(new Date(planEndDate('monthly', start))))
-    setAmount(proratedMonthlyPrice(start, rateForVehicle('car')))
+    const initialAmount = proratedMonthlyPrice(start, rateForVehicle('bike'))
+    setPricingMode('prorated')
+    setCompanyName('')
+    setAmount(initialAmount)
+    setPaidNow(initialAmount)
+    setPaymentReceived(true)
     setPaymentMode('cash')
     setNotes('')
     setErrors({})
@@ -213,7 +228,8 @@ export default function PassesPage() {
     setStartDate(next)
     if (next) {
       setEndDate(isoDate(new Date(planEndDate(plan, next))))
-      setAmount(proratedMonthlyPrice(next, rateForVehicle(vehicleType)))
+      const rate = rateForVehicle(vehicleType)
+      setAmount(pricingMode === 'fixed' ? rate : proratedMonthlyPrice(next, rate))
     }
   }
 
@@ -275,6 +291,8 @@ export default function PassesPage() {
     return Object.keys(next).length === 0
   }
 
+  const effectivePaidNow = paymentReceived ? Math.max(0, Math.round(paidNow)) : 0
+
   const submitCreate = async (transactionId?: string): Promise<boolean> => {
     setCreating(true)
     try {
@@ -287,8 +305,12 @@ export default function PassesPage() {
         startDate,
         endDate,
         amount,
+        pricingMode,
+        companyName: companyName.trim() || undefined,
+        paidAmount: effectivePaidNow,
+        paymentReceived: effectivePaidNow > 0,
         paymentMode,
-        transactionId,
+        transactionId: effectivePaidNow > 0 ? transactionId : undefined,
         notes,
       })
       toast({
@@ -309,7 +331,7 @@ export default function PassesPage() {
 
   const handleCreate = () => {
     if (!validateForm()) return
-    if (paymentMode === 'upi') {
+    if (effectivePaidNow > 0 && paymentMode === 'upi') {
       setFormOpen(false)
       setUpiOpen(true)
       return
@@ -530,7 +552,8 @@ export default function PassesPage() {
                       <span>{formatPlate(pass.vehicle)}</span>
                     </p>
                     <p className="mt-0.5 truncate text-[11px] text-navy-400 dark:text-navy-300">
-                      {t('scan.validTill', { date: formatDate(pass.endDate, lang) })} · {planLabel(pass.plan, t)}
+                      {t('scan.validTill', { date: formatDate(pass.endDate, lang) })} · {planLabel(pass.plan, t)} · Company:{' '}
+                      {pass.companyName || '-'}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
@@ -552,8 +575,8 @@ export default function PassesPage() {
         title={t('passes.newTitle')}
         subtitle={t('passes.newSubtitle')}
         footer={
-          <Button full loading={creating} onClick={handleCreate} icon={paymentMode === 'upi' ? QrCode : Ticket} className="min-h-[52px]">
-            {paymentMode === 'upi' ? t('upi.showQr') : t('passes.create')}
+          <Button full loading={creating} onClick={handleCreate} icon={effectivePaidNow > 0 && paymentMode === 'upi' ? QrCode : Ticket} className="min-h-[52px]">
+            {effectivePaidNow > 0 && paymentMode === 'upi' ? t('upi.showQr') : t('passes.create')}
           </Button>
         }
       >
@@ -645,6 +668,31 @@ export default function PassesPage() {
           </div>
 
           <TextInput
+            label="Company Name"
+            value={companyName}
+            onChange={(event) => setCompanyName(event.target.value)}
+            placeholder="e.g. Reliance, TCS (for company-paid passes)"
+            optionalLabel={t('common.optional')}
+          />
+
+          <div>
+            <p className="label">Monthly Pricing</p>
+            <Segmented<'prorated' | 'fixed'>
+              ariaLabel="Monthly pricing mode"
+              value={pricingMode}
+              onChange={(mode) => {
+                setPricingMode(mode)
+                const rate = rateForVehicle(vehicleType)
+                setAmount(mode === 'fixed' ? rate : proratedMonthlyPrice(startDate, rate))
+              }}
+              options={[
+                { id: 'prorated', label: `Calculated Days (${formatMoney(proratedMonthlyPrice(startDate, rateForVehicle(vehicleType)), lang)})` },
+                { id: 'fixed', label: `Fixed Monthly (${formatMoney(rateForVehicle(vehicleType), lang)})` },
+              ]}
+            />
+          </div>
+
+          <TextInput
             label={t('passes.amount')}
             type="number"
             inputMode="numeric"
@@ -656,21 +704,98 @@ export default function PassesPage() {
           />
 
           <div>
-            <p className="label">{t('admin.paymentMode')}</p>
-            <Segmented<PayMode>
-              ariaLabel={t('admin.paymentMode')}
-              value={paymentMode}
-              onChange={setPaymentMode}
-              options={[
-                { id: 'cash', label: t('pay.cash'), icon: Banknote },
-                { id: 'upi', label: t('pay.upi'), icon: Smartphone },
-                { id: 'card', label: t('pay.card'), icon: CreditCard },
-              ]}
-            />
-            {paymentMode === 'upi' && (
-              <p className="mt-1.5 text-xs leading-snug text-navy-400 dark:text-navy-300">{t('upi.qrNext')}</p>
-            )}
+            <p className="label">Amount Received?</p>
+            <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Amount Received">
+              <label
+                className={cn(
+                  'flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-all',
+                  paymentReceived
+                    ? 'border-[#1868FE] bg-[#1868FE]/10 text-[#1868FE] ring-1 ring-[#1868FE]/30 dark:border-sky-400 dark:bg-sky-400/15 dark:text-sky-300'
+                    : 'border-navy-200 bg-white text-navy-600 hover:border-navy-300 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-200',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="pass-payment-received"
+                  checked={paymentReceived}
+                  onChange={() => setPaymentReceived(true)}
+                  className="h-4 w-4 accent-[#1868FE]"
+                />
+                <span>Yes (Received)</span>
+              </label>
+              <label
+                className={cn(
+                  'flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-all',
+                  !paymentReceived
+                    ? 'border-amber-500 bg-amber-500/10 text-amber-700 ring-1 ring-amber-500/30 dark:border-amber-400 dark:bg-amber-400/15 dark:text-amber-300'
+                    : 'border-navy-200 bg-white text-navy-600 hover:border-navy-300 dark:border-white/10 dark:bg-white/[0.04] dark:text-navy-200',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="pass-payment-received"
+                  checked={!paymentReceived}
+                  onChange={() => setPaymentReceived(false)}
+                  className="h-4 w-4 accent-amber-500"
+                />
+                <span>No (Pending)</span>
+              </label>
+            </div>
           </div>
+
+          {paymentReceived ? (
+            <div className="space-y-3">
+              <TextInput
+                label="Amount Received Now"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={String(paidNow)}
+                onChange={(event) => {
+                  const val = Math.max(0, Number(event.target.value) || 0)
+                  setPaidNow(val)
+                }}
+                icon={IndianRupee}
+              />
+              {effectivePaidNow < amount && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                  Received Now: <strong>{formatMoney(effectivePaidNow, lang)}</strong> (goes to Today&apos;s Collection) ·
+                  Pending Due: <strong>{formatMoney(amount - effectivePaidNow, lang)}</strong> (goes to{' '}
+                  <strong>Pending Dues</strong>)
+                </div>
+              )}
+              {effectivePaidNow > amount && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+                  Received Now: <strong>{formatMoney(effectivePaidNow, lang)}</strong> (goes to Today&apos;s Collection) ·
+                  Advance / Jama: <strong>{formatMoney(effectivePaidNow - amount, lang)}</strong> (shows in{' '}
+                  <strong>Pending Dues</strong> &amp; auto-deducts on next renewal)
+                </div>
+              )}
+              {effectivePaidNow > 0 && (
+                <div>
+                  <p className="label">{t('admin.paymentMode')}</p>
+                  <Segmented<PayMode>
+                    ariaLabel={t('admin.paymentMode')}
+                    value={paymentMode}
+                    onChange={setPaymentMode}
+                    options={[
+                      { id: 'cash', label: t('pay.cash'), icon: Banknote },
+                      { id: 'upi', label: t('pay.upi'), icon: Smartphone },
+                      { id: 'card', label: t('pay.card'), icon: CreditCard },
+                    ]}
+                  />
+                  {paymentMode === 'upi' && (
+                    <p className="mt-1.5 text-xs leading-snug text-navy-400 dark:text-navy-300">{t('upi.qrNext')}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              Payment will be marked as <strong>Pending</strong>. You can collect it later from <strong>Pending Dues</strong>.
+            </div>
+          )}
 
           <TextareaInput
             label={t('passes.notes')}
@@ -835,7 +960,7 @@ export default function PassesPage() {
 
       <UpiPaySheet
         open={upiOpen}
-        amount={amount}
+        amount={effectivePaidNow}
         note={vehicle ? `${t('upi.notePass', { name: name.trim() })} ${formatPlate(vehicle)}` : t('upi.notePass', { name: name.trim() })}
         confirmLabel={t('upi.confirmPass')}
         busy={creating}
